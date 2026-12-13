@@ -78,4 +78,5 @@ Environment variables `PORT`, `HOST`, `DATA_DIR`, `SESSION_HOURS`, `SECURE_COOKI
 - `lib/`: pdf.js and SheetJS, bundled locally.
 - `server/server.js`: the API, sign-in and SQLite storage.
 - After changing anything in `src/`, run `node build.js` to rebuild `public/`.
+- **Website (GitHub Pages):** `index.html` is a single-file copy of the same app that runs without the server (no sign-in; each person's results are kept in their own browser). After changing anything in `src/` or `lib/`, run `node build-pages.js`, then commit and push `index.html`. `pages/local-api.js` stands in for the server's `/api` inside the browser.
 - `Result Analyzer.html` is the earlier single-file offline version (no sign-in, data kept in the browser).
