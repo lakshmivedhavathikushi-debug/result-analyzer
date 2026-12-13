@@ -1,0 +1,1078 @@
+/* Result Analyzer - UI */
+(function () {
+  'use strict';
+  const A = window.RAAnalysis, P = window.RAParser;
+  const $ = s => document.querySelector(s);
+  const esc = v => String(v == null ? '' : v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const fmt = (v, d) => v == null || v === '' || (typeof v === 'number' && isNaN(v)) ? '–' : (typeof v === 'number' && d != null ? v.toFixed(d) : v);
+  const LS_CUR = 'ra.current';
+
+
+  // Subject names from the MBA handbook (2026-28 scheme). Editable in the Subjects tab.
+  const HANDBOOK = {
+    '26MBA111': 'Marketing Management', '26MBA211': 'Application of Statistics in Business', '26MBA212': 'Economics for Managers',
+    '26MBA213': 'Business Research Methods', '26MBA311': 'Managerial Accounting', '26MBA611': 'Management and Organizational Behavior',
+    '26MBA811': 'Open Elective – I (MOOCs)', '26MBA812': 'Creative Expression & Visual Thinking', '26MBA711': 'IT Skills for Managers',
+    '26MBA712': 'Communication and Soft Skills', '26MBA121': 'Digital Marketing', '26MBA221': 'Entrepreneurship and Start Up Management',
+    '26MBA321': 'Financial Management', '26MBA421': 'Application of Operations Research in Business', '26MBA621': 'Human Resource Management',
+    '26MBA422': 'Supply Chain Management', '26MBA825': 'Design Thinking for Business', '26MBA721': 'Business Analytics Skills',
+    '26MBA722': 'Professional Skills', '26MBA821': 'Business Immersion', '26MBA822': 'Open Elective II (MOOC)', '26MBA823': 'Open Elective III (MOOC)',
+    '26MBA824': 'Health & Wellness', '26MBA231': 'Strategic Management and Corporate Governance', '26MBA531': 'Generative AI and Prompt Engineering',
+    '26MBA831': 'Social Immersion Programme', '26MBA832': 'Open Elective IV (MOOC) / Design Thinking and Creativity for Business', '26MBA833': 'Open Elective II (MOOC, 6-12 weeks)',
+    '26MBA131': 'Sales and Distribution Management', '26MBA132': 'Business and Social Marketing', '26MBA133': 'Service and Retail Marketing',
+    '26MBA134': 'Business Analytics for Marketing', '26MBA135': 'Consumer Behaviour and Neuro Marketing', '26MBA136': 'International Marketing',
+    '26MBA137': 'Ecommerce and Digital Supply Chain Marketing', '26MBA232': 'Social Entrepreneurship and Innovation',
+    '26MBA233': 'Business Model Canvas and Business Plan Development', '26MBA234': 'Entrepreneurship in Action – I', '26MBA235': 'Green & Agri tech Entrepreneurship',
+    '26MBA236': 'Entrepreneurial Leadership', '26MBA237': 'Technology for Start-ups and Family Businesses', '26MBA238': 'Corporate Entrepreneurship',
+    '26MBA331': 'Investment Analysis and Portfolio Management', '26MBA332': 'Business Valuation & Mergers & Acquisitions', '26MBA333': 'Tax Management',
+    '26MBA334': 'Fintech & Financial Analytics', '26MBA335': 'Investment Banking and Financial Services', '26MBA336': 'Cost Management',
+    '26MBA337': 'Forensic Accounting & Audit', '26MBA431': 'World Class Manufacturing', '26MBA432': 'Demand and Supply Management',
+    '26MBA433': 'Logistics Design and Management', '26MBA434': 'SCM Technology and Analytics', '26MBA435': 'Service Operations Management',
+    '26MBA436': 'Project Management for Operations Excellence', '26MBA437': 'Operations Strategy and Supply Chain Network Design',
+    '26MBA532': 'Predictive Analytics using R', '26MBA533': 'Data Visualization and Story Telling Using Tableau', '26MBA534': 'Database Management Using MySQL',
+    '26MBA535': 'Analytics Applications in Functional Areas', '26MBA536': 'Data Warehousing and Data Mining', '26MBA537': 'Big Data Analytics',
+    '26MBA538': 'Applications of Generative AI', '26MBA631': 'International HRM', '26MBA632': 'Performance Management and Competency Mapping',
+    '26MBA633': 'Industrial Relations and Employment Laws', '26MBA634': 'AI & HR Analytics', '26MBA635': 'Compensation and Reward Management',
+    '26MBA636': 'Talent Management and Employee Engagement', '26MBA637': 'Strategic Human Resource Management', '26MBA241': 'International Business',
+    '26MBA242': 'Values-Ethics-ESG', '26MBA841': 'Managerial Research Skills Lab (MRSL)', '26MBA141': 'Integrated Marketing Communication',
+    '26MBA142': 'Rural and Green Marketing', '26MBA143': 'Product and Brand Management', '26MBA144': 'Customer Experience Management',
+    '26MBA243': 'Entrepreneurship Ecosystem in India', '26MBA244': 'Entrepreneurship in Action - II', '26MBA245': 'Managing and Growing Family Enterprises',
+    '26MBA246': 'Financial Management for Entrepreneurs', '26MBA341': 'Risk Management and Derivatives', '26MBA342': 'International Financial Management',
+    '26MBA343': 'Banking and Insurance', '26MBA344': 'Behavioral Finance', '26MBA441': 'Strategic Sourcing and SRM',
+    '26MBA442': 'E-Commerce and Digital Supply Chain Management', '26MBA443': 'Quality Management and Lean Six Sigma', '26MBA444': 'Cross-Functional Integration for SCM',
+    '26MBA541': 'Machine Learning using Python', '26MBA542': 'Emerging Technologies', '26MBA543': 'Cybersecurity Fundamentals: Risk, Governance & Privacy',
+    '26MBA544': 'Analytics for E-Commerce and Retail', '26MBA641': 'Leadership and Change Management', '26MBA642': 'Learning Organizations and Knowledge Management',
+    '26MBA643': 'Managing Teams', '26MBA644': 'Learning and Development',
+  };
+
+  // ---------- state ----------
+  // ---------- state (shared data lives on the server) ----------
+  let me = null, resultList = [], currentId = null, dataset = null, pending = null;
+  let master = {};
+  let rules = Object.assign({}, A.DEFAULT_RULES);
+  const ROLE_LABEL = { admin: 'Admin', exam: 'Exam cell', viewer: 'Viewer' };
+  const canEdit = () => !!me && (me.role === 'admin' || me.role === 'exam');
+  const isAdmin = () => !!me && me.role === 'admin';
+  function withHandbook(m) {
+    for (const [c, n] of Object.entries(HANDBOOK)) { if (!m[c]) m[c] = { name: n }; else if (!m[c].name) m[c].name = n; }
+    return m;
+  }
+  async function api(method, url, body) {
+    const opt = { method, credentials: 'same-origin', headers: { 'X-RA': '1' } };
+    if (method !== 'GET') { opt.headers['Content-Type'] = 'application/json'; opt.body = JSON.stringify(body === undefined ? {} : body); }
+    const r = await fetch(url, opt);
+    let data = null; try { data = await r.json(); } catch (e) { /* not json */ }
+    if (r.status === 401 && me && url !== '/api/me/password') { me = null; showAuth('login', 'Your session has ended. Please sign in again.'); }
+    if (r.status === 403 && data && /change your password/.test(data.error || '')) { me.mustChange = true; showAuth('change'); }
+    if (!r.ok) { const err = new Error((data && data.error) || `Server error (${r.status})`); err.status = r.status; throw err; }
+    return data;
+  }
+  const saveSubjects = obj => api('PUT', '/api/subjects', obj).catch(showErr);
+  let toastTimer = null;
+  function toast(msg, kind) {
+    const t = $('#toast'); t.textContent = msg; t.className = 'on ' + (kind || '');
+    clearTimeout(toastTimer); toastTimer = setTimeout(() => t.className = '', kind === 'bad' ? 6000 : 2500);
+  }
+  function showErr(e) { console.error(e); toast(e && e.message ? e.message : String(e), 'bad'); }
+  const when = s => { if (!s) return '–'; const d = new Date(String(s).replace(' ', 'T') + 'Z'); return isNaN(d) ? s : d.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }); };
+  function tempPassword() {
+    const a = 'abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ', d = '23456789', all = a + d;
+    const rnd = n => { const b = new Uint32Array(1); crypto.getRandomValues(b); return b[0] % n; };
+    let p = a[rnd(a.length)] + d[rnd(d.length)];
+    while (p.length < 10) p += all[rnd(all.length)];
+    return p.split('').sort(() => rnd(3) - 1).join('');
+  }
+  let R = null;              // analysis result
+  let view = dataset ? 'overview' : 'upload';
+  const ui = {};             // per-view filter state
+
+  let I = null;
+  function reanalyze() { R = dataset ? A.analyze(dataset, master, rules) : null; I = R ? A.insights(R) : null; for (const k in compareCache) delete compareCache[k]; }
+  const subjName = code => (R && R.subjects[code] && R.subjects[code].name) || (master[code] && master[code].name) || '';
+  const subjLabel = code => subjName(code) ? `${code} – ${subjName(code)}` : code;
+
+  // ---------- small components ----------
+  function statusPill(m) {
+    if (m.pass) return '<span class="pill good">✓ Pass</span>';
+    const map = { SEE: 'SEE fail', NSAR: 'CIA < min', AB: 'Absent', NE: 'NE', NODATA: 'No marks', SHEET: 'Fail (sheet)' };
+    return `<span class="pill bad">✕ ${map[m.status] || 'Fail'}</span>`;
+  }
+  function resultPill(st) {
+    return st.pass ? '<span class="pill good">✓ Pass</span>' : `<span class="pill bad">✕ Fail · ${st.failCount}</span>`;
+  }
+  function tile(k, v, d, go) {
+    return `<div class="tile${go ? ' click' : ''}" ${go ? `data-go="${go}"` : ''}><div class="k">${esc(k)}</div><div class="v">${v}</div>${d ? `<div class="d">${d}</div>` : ''}</div>`;
+  }
+  function hbars(items, opts) {
+    opts = opts || {};
+    const max = opts.max || Math.max(1, ...items.map(i => i.v));
+    return `<div class="hbars">${items.map(i => `<div class="hbar${i.go ? ' click' : ''}" ${i.go ? `data-go="${esc(i.go)}"` : ''} data-tip="${esc(i.tip || (i.label + ': ' + i.v))}">
+      <div class="lab" title="${esc(i.full || i.label)}">${esc(i.label)}</div>
+      <div class="track"><div class="fill" style="width:${(i.v / max * 100).toFixed(1)}%"></div></div>
+      <div class="val">${esc(i.text != null ? i.text : i.v)}</div></div>`).join('')}</div>`;
+  }
+  function pairbars(items) {
+    return `<div class="legend"><span><i style="background:var(--series-1)"></i>Avg CIA %</span><span><i style="background:var(--series-2)"></i>Avg SEE %</span></div>
+    <div class="hbars">${items.map(i => `<div class="hbar pair" data-tip="${esc(i.label)}: CIA ${fmt(i.a, 1)}% · SEE ${fmt(i.b, 1)}% · gap ${fmt(i.a - i.b, 1)} pts">
+      <div class="lab" title="${esc(i.full)}">${esc(i.label)}</div>
+      <div class="track"><div class="fill" style="width:${i.a}%"></div><div class="fill s2" style="width:${i.b}%"></div></div>
+      <div class="val">${fmt(i.a - i.b, 1)}</div></div>`).join('')}</div>`;
+  }
+  function vbars(items) {
+    const max = Math.max(1, ...items.map(i => i.v));
+    return `<div class="vbars">${items.map(i => `<div class="vbar" data-tip="${esc(i.tip || (i.label + ': ' + i.v))}"><div class="num">${i.v}</div><div class="fill" style="height:${(i.v / max * 85).toFixed(1)}%"></div></div>`).join('')}</div>
+      <div class="vlabels">${items.map(i => `<div>${esc(i.label)}</div>`).join('')}</div>`;
+  }
+
+  // ---------- dashboard components ----------
+  // Concentric rings (one ring per metric, 0-100)
+  function rings(items, size) {
+    size = size || 190;
+    const c = size / 2, w = 11, gap = 7;
+    const arcs = items.map((it, i) => {
+      const r = c - w / 2 - i * (w + gap) - 2, len = 2 * Math.PI * r, v = Math.max(0, Math.min(100, it.v || 0));
+      return `<circle cx="${c}" cy="${c}" r="${r}" fill="none" stroke="rgba(255,255,255,.06)" stroke-width="${w}"/>
+        <circle cx="${c}" cy="${c}" r="${r}" fill="none" stroke="${it.color}" stroke-width="${w}" stroke-linecap="round"
+          stroke-dasharray="${(len * v / 100).toFixed(2)} ${len.toFixed(2)}" transform="rotate(-90 ${c} ${c})"><title>${esc(it.label)}: ${fmt(it.v, 1)}%</title></circle>`;
+    }).join('');
+    return `<div class="ring"><svg width="${size}" height="${size}" viewBox="0 0 ${size} ${size}" role="img" aria-label="${esc(items.map(i => i.label + ' ' + fmt(i.v, 1) + '%').join(', '))}">${arcs}</svg></div>`;
+  }
+  // Capsule columns with value bubbles
+  function caps(items, wide) {
+    const max = Math.max(1, ...items.map(i => i.v));
+    return `<div class="caps${wide ? ' wide' : ''}">${items.map((it, i) => `<div class="cap ${it.cls || 'c' + Math.min(i, 4)}" data-tip="${esc(it.tip || it.label + ': ' + it.v)}" ${it.go ? `data-go="${esc(it.go)}" style="cursor:pointer"` : ''}>
+      <div class="body" style="height:${Math.max(20, it.v / max * 88).toFixed(1)}%"><span class="bubble">${esc(it.text != null ? it.text : it.v)}</span></div><div class="cl">${esc(it.label)}</div></div>`).join('')}</div>`;
+  }
+  function dlist(items) {
+    return `<div class="dlist">${items.map(it => `<div><i style="background:${it.color}"></i><b>${esc(it.v)}</b>${esc(it.label)}</div>`).join('')}</div>`;
+  }
+  // Topper / average / lowest pill rows on a 0-100 scale
+  function pillRows(rows) {
+    return `<div class="legend"><span><i style="background:#2f7bff"></i>Topper</span><span><i style="background:#c9d4e3"></i>Average</span><span><i style="background:#6cb6ff"></i>Lowest</span></div>
+    ${rows.map(r => {
+      const lo = Math.max(0, r.low), av = Math.max(lo, r.avg), tp = Math.max(av, r.top);
+      const seg = (cls, a, b, v) => `<div class="pseg ${cls}" style="left:calc(${a}% + ${a ? 2 : 0}px);width:calc(${Math.max(b - a, 0)}% - ${a ? 2 : 0}px)">${fmt(v, 0)}</div>`;
+      return `<div class="prow" data-tip="${esc(r.full || r.label)} · topper ${fmt(r.top, 0)} · average ${fmt(r.avg, 1)} · lowest ${fmt(r.low, 0)}" ${r.go ? `data-go="${esc(r.go)}" style="cursor:pointer"` : ''}>
+        <div class="pl">${esc(r.label)}</div>
+        <div class="ptrack">${seg('low', 0, lo, r.low)}${seg('avg', lo, av, r.avg)}${seg('top', av, tp, r.top)}</div></div>`;
+    }).join('')}<div class="plabels"><span>0</span><span>25</span><span>50</span><span>75</span><span>100</span></div>`;
+  }
+  const healthTag = h => `<span class="tag ${h}">${h}</span>`;
+  function subjectCard(code) {
+    const S = R.subjects[code], X = I.subjects[code];
+    return `<div class="scard" data-go="subjects|sel|${esc(code)}">
+      <div class="t"><b>${esc(subjName(code) || code)}</b>${healthTag(X.health)}</div>
+      <div class="s">${subjName(code) ? esc(code) + ' · ' : ''}${esc(S.area)} · pass ${S.passPct.toFixed(1)}% · average ${fmt(X.stats.mean, 1)} / 100</div>
+      <div class="ringwrap" style="gap:18px">${rings([{ label: 'Pass %', v: S.passPct, color: '#2f7bff' }, { label: 'Average', v: X.stats.mean, color: '#4aa3ff' }, { label: 'Performance index', v: X.pi, color: '#9fd0ff' }], 104)}
+        <div class="dlist" style="border:0;padding:0;flex:1">
+          <div><i style="background:#2f7bff"></i><b>${S.passPct.toFixed(0)}%</b>Pass rate (${S.passed}/${S.appeared})</div>
+          <div><i style="background:#4aa3ff"></i><b>${fmt(X.stats.mean, 0)}</b>Average total</div>
+          <div><i style="background:#9fd0ff"></i><b>${fmt(X.pi, 0)}</b>Performance index</div></div></div>
+      ${X.flags.length ? `<div class="flags">⚑ ${esc(X.flags.join(' · '))}</div>` : ''}
+      <div class="chips" style="margin-top:12px"><span class="chip static">◷ ${S.appeared} students</span><span class="chip static">◎ ${fmt(S.credits)} credits</span><span class="chip static">▲ Top ${fmt(S.max)}</span></div></div>`;
+  }
+
+  // Generic sortable table with export
+  const tables = {};
+  function table(id, cols, rows, opts) {
+    opts = opts || {};
+    const t = tables[id] = tables[id] || { sort: opts.sort || null, dir: opts.dir || 1 };
+    t.cols = cols; t.rows = rows; t.opts = opts;
+    return `<div class="tablebar"><span>${rows.length} ${opts.noun || 'rows'}</span>
+      <span><button class="btn small" data-export="${id}">Export to Excel</button></span></div>
+      <div class="tablewrap" id="tw-${id}">${tableBody(id)}</div>`;
+  }
+  function tableBody(id) {
+    const t = tables[id];
+    let rows = t.rows.slice();
+    if (t.sort != null) {
+      const c = t.cols.find(c => c.key === t.sort);
+      if (c) {
+        const get = c.sortv || c.get || (r => r[c.key]);
+        rows.sort((a, b) => {
+          const x = get(a), y = get(b);
+          if (x == null || x === '') return 1; if (y == null || y === '') return -1;
+          return (typeof x === 'number' && typeof y === 'number' ? x - y : String(x).localeCompare(String(y), undefined, { numeric: true })) * t.dir;
+        });
+      }
+    }
+    t.view = rows;
+    return `<table><thead><tr>${t.cols.map(c => `<th class="${c.num ? 'num' : ''}" data-sort="${id}|${esc(c.key)}">${esc(c.label)}${t.sort === c.key ? `<span class="ar">${t.dir > 0 ? '▲' : '▼'}</span>` : ''}</th>`).join('')}</tr></thead>
+      <tbody>${rows.length ? rows.map((r, i) => `<tr class="${t.opts.onRow ? 'click' : ''}" data-row="${id}|${i}">${t.cols.map(c => `<td class="${c.num ? 'num' : ''} ${c.wrap ? 'wrap' : ''}">${c.html ? c.html(r) : esc(fmt(c.get ? c.get(r) : r[c.key], c.dec))}</td>`).join('')}</tr>`).join('')
+      : `<tr><td colspan="${t.cols.length}" class="muted" style="text-align:center;padding:24px">No rows match these filters</td></tr>`}</tbody></table>`;
+  }
+  function exportTable(id) {
+    const t = tables[id]; if (!t) return;
+    const rows = (t.view || t.rows).map(r => Object.fromEntries(t.cols.filter(c => !c.noExport).map(c => [c.label, c.xv ? c.xv(r) : c.get ? c.get(r) : r[c.key]])));
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rows), (t.opts.sheet || 'Data').slice(0, 31));
+    XLSX.writeFile(wb, `${fileStem()} - ${t.opts.sheet || id}.xlsx`);
+  }
+  function fileStem() {
+    const m = R && R.meta || {};
+    return ['Result Analysis', m.program, m.semester ? 'Sem ' + m.semester : '', m.examYear].filter(Boolean).join(' ').replace(/[\\/:*?"<>|]/g, '-');
+  }
+
+  // filter controls
+  function sel(view, key, label, options, all) {
+    U(view); const cur = ui[view][key];
+    return `<label>${esc(label)} <select data-f="${view}|${key}">${all !== false ? `<option value="">${all || 'All'}</option>` : ''}${options.map(o => {
+      const [v, l] = Array.isArray(o) ? o : [o, o];
+      return `<option value="${esc(v)}" ${String(cur) === String(v) ? 'selected' : ''}>${esc(l)}</option>`;
+    }).join('')}</select></label>`;
+  }
+  function search(view, key, ph) { U(view); return `<input type="search" placeholder="${esc(ph)}" data-f="${view}|${key}" value="${esc(ui[view][key] || '')}">`; }
+  function U(v, d) { return ui[v] = ui[v] || Object.assign({}, d || {}); }
+  const groups = () => [...new Set(R.students.map(s => s.group))].sort();
+  const majors = () => [...new Set(R.students.map(s => s.major))].filter(x => x !== '-').sort();
+  const codes = () => Object.keys(R.subjects).sort();
+  const textMatch = (s, q) => !q || (s.usn + ' ' + s.name).toLowerCase().includes(q.toLowerCase());
+
+  // ---------- views ----------
+  // ---------- views ----------
+  function views() {
+    const v = ['#Results', ['results', 'Result sets']];
+    if (canEdit()) v.push(['upload', 'Upload results']);
+    v.push(['compare', 'Compare sets'], '#Analysis', ['overview', 'Overview'], ['insights', 'Research insights'], ['subjects', 'Subject-wise'], ['ciasee', 'CIA vs SEE'],
+      '#Students', ['students', 'All students'], ['passed', 'Passed students'], ['failed', 'Failed students'], ['toppers', 'Toppers & ranks'], ['groups', 'Specialisation groups'],
+      '#Setup', ['check', 'Data check'], ['master', 'Subject names & rules']);
+    if (isAdmin()) v.push(['users', 'Users & activity']);
+    return v;
+  }
+  const NEEDS_DATA = new Set(['overview', 'insights', 'students', 'passed', 'failed', 'subjects', 'toppers', 'groups', 'ciasee', 'check']);
+  function renderNav() {
+    const c = { results: resultList.length };
+    if (R) {
+      c.students = R.students.length; c.passed = R.students.filter(s => s.pass).length; c.failed = R.students.length - c.passed;
+      c.subjects = Object.keys(R.subjects).length; c.groups = groups().length;
+      c.check = R.issues.length ? R.issues.length + ' ⚠' : '✓';
+    }
+    if (pending) c.upload = '1 new';
+    $('#nav').innerHTML = views().map(v => typeof v === 'string' ? `<div class="navh">${esc(v.slice(1))}</div>` :
+      `<a class="${view === v[0] ? 'on' : ''}" data-view="${v[0]}">${esc(v[1])}${c[v[0]] != null ? `<span class="cnt">${c[v[0]]}</span>` : ''}</a>`).join('');
+    const m = R && R.meta || {};
+    $('#meta').textContent = R ? [m.institution, m.program, m.semester && 'Semester ' + m.semester, m.examType, m.examYear].filter(Boolean).join(' · ') + `  ·  ${R.students.length} students` : '';
+  }
+  function renderHeader() {
+    const pick = $('#resultPick');
+    pick.innerHTML = resultList.length
+      ? resultList.map(r => `<option value="${r.id}" ${r.id === currentId ? 'selected' : ''}>${esc(r.title)}${r.batch ? ' · ' + esc(r.batch) : ''} (${r.students})</option>`).join('')
+      : '<option value="">No results saved yet</option>';
+    pick.disabled = !resultList.length;
+    $('#btnUpload').hidden = !canEdit();
+    $('#btnUser').textContent = me ? `${me.name} · ${ROLE_LABEL[me.role]}` : '';
+  }
+  function render() {
+    if (!me) return;
+    if (!V[view] || (view === 'upload' && !canEdit()) || (view === 'users' && !isAdmin())) view = 'results';
+    renderNav();
+    if (!R && NEEDS_DATA.has(view)) {
+      $('#main').innerHTML = `<div class="empty"><h2>No result set open</h2><p>${resultList.length ? 'Choose one in <a href="#" data-view="results">Result sets</a> or from the list at the top.' : canEdit() ? 'Nothing has been uploaded yet. <a href="#" data-view="upload">Upload a result sheet</a> to begin.' : 'Nothing has been uploaded yet. Ask the exam cell to upload results.'}</p></div>`;
+      return;
+    }
+    $('#main').innerHTML = V[view]();
+    if (V[view + 'After']) V[view + 'After']();
+  }
+  function go(v, filters) { view = v; if (filters) { U(v); Object.assign(ui[v], filters); } render(); window.scrollTo(0, 0); }
+
+  const V = {};
+
+  // ---------- extraction report (shared by Upload preview and Data check) ----------
+  function report(X) {
+    const c = X.completeness, warns = X.issues.length;
+    const ok = (good, text) => `<div class="check"><div class="ic ${good === true ? 'good' : good === 'warn' ? 'warn' : 'bad'}">${good === true ? '✓' : '!'}</div><div>${text}</div></div>`;
+    return `${ok(true, `<b>${X.files.map(f => esc(f.name) + (f.pages ? ` (${f.pages} pages)` : '') + ` – ${esc(f.layout)}`).join(', ') || 'Saved data'}</b>`)}
+      ${ok(true, `<b>${c.students}</b> students and <b>${c.entries}</b> subject entries read, across <b>${Object.keys(X.subjects).length}</b> subject codes`)}
+      ${c.maxSno ? ok(c.gaps.length ? false : true, c.gaps.length ? `Serial numbers missing: ${c.gaps.join(', ')}` : `Serial numbers 1 – ${c.maxSno} all present, none skipped`) : ok(true, 'No serial-number column in this file – each USN counted once')}
+      ${ok(c.missing ? false : true, c.missing ? `${c.missing} entries have a missing CIA or Total` : 'Every subject entry has its CIA and Total (blank SEE = absent)')}
+      ${ok(warns ? 'warn' : true, warns ? `${warns} cross-check notes – see Data check` : 'Every printed Total, Grade Point, Credit Point, SGPA and Grade matches the pass rules (CIA ≥ ' + rules.ciaMinPct + '%, SEE ≥ ' + rules.seeMinPct + '%)')}`;
+  }
+  function issuesTable(X, id) {
+    return table(id, [
+      { key: 'type', label: 'Type', html: r => r.type === 'error' ? '<span class="pill bad">Error</span>' : '<span class="pill warn">Check</span>' },
+      { key: 'usn', label: 'USN' }, { key: 'code', label: 'Subject' }, { key: 'msg', label: 'Note', wrap: true }], X.issues, { noun: 'notes', sheet: 'Data check' });
+  }
+
+  V.check = function () {
+    const cur = resultList.find(r => r.id === currentId);
+    let h = `<h2>Data check</h2><p class="sub">${cur ? `${esc(cur.title)} · uploaded by ${esc(cur.uploadedBy || '–')} on ${when(cur.uploadedAt)}` : ''}</p>
+      <div class="card"><h3>Extraction report</h3>${report(R)}</div>`;
+    if (R.issues.length) h += `<div class="card"><h3>Cross-check notes</h3>${issuesTable(R, 'issues')}</div>`;
+    h += `<div class="card"><h3>Every extracted mark</h3><p class="sub">Compare any row with the original file. Search by USN, name or subject code.</p>
+      <div class="filters">${search('upload', 'q', 'Search USN, name or code…')}</div>${rawTable()}</div>`;
+    return h;
+  };
+  function rawTable() {
+    U('upload');
+    const q = (ui.upload.q || '').toLowerCase();
+    const rows = [];
+    for (const s of R.students) for (const m of s.marks) {
+      if (q && !(s.usn + ' ' + s.name + ' ' + m.code).toLowerCase().includes(q)) continue;
+      rows.push({ s, m });
+    }
+    return table('raw', [
+      { key: 'sno', label: 'S.No', num: 1, get: r => r.s.sno }, { key: 'usn', label: 'USN', get: r => r.s.usn }, { key: 'name', label: 'Name', get: r => r.s.name },
+      { key: 'code', label: 'Subject', get: r => r.m.code }, { key: 'cia', label: 'CIA', num: 1, get: r => r.m.cia }, { key: 'see', label: 'SEE', num: 1, get: r => r.m.see },
+      { key: 'total', label: 'Total', num: 1, get: r => r.m.total }, { key: 'gp', label: 'Grade pt', num: 1, get: r => r.m.gp }, { key: 'cr', label: 'Credits', num: 1, get: r => r.m.cr },
+      { key: 'cp', label: 'Credit pts', num: 1, get: r => r.m.cp }, { key: 'st', label: 'Status', html: r => statusPill(r.m), xv: r => A.REASON[r.m.status] },
+    ], rows, { noun: 'entries', sheet: 'All marks' });
+  }
+
+  V.upload = function () {
+    let h = `<h2>Upload results</h2><p class="sub">PDF result sheets or Excel/CSV files. Several files at once are merged (for example one file per section). Files are read in this browser; you check the extraction report, then save it so everyone can see it.</p>
+    <div class="drop" id="drop"><div class="big">Drop PDF / Excel files here, or click to choose</div>
+    <div class="muted">Supported: result-sheet PDF (like the provisional result sheet), Excel in result-sheet layout, one row per student (columns per subject), or one row per student per subject</div>
+    <div class="progress" id="prog"><div></div></div><div id="progText" class="muted" style="margin-top:8px"></div></div>`;
+    if (pending) {
+      const PR = A.analyze(pending, master, rules), m = pending.meta || {};
+      const fname = (pending.files[0] || {}).name || '';
+      const bm = fname.match(/(20\d{2})\s*[-–]\s*(\d{2,4})\s*batch/i);
+      const title = [m.program, m.semester && 'Sem ' + m.semester, m.examType && /supplementary/i.test(m.examType) ? 'Supplementary' : '', m.examYear].filter(Boolean).join(' · ') || fname.replace(/\.[^.]+$/, '');
+      const dup = resultList.find(r => r.title === title);
+      h += `<div class="card" style="margin-top:16px"><h3>Check before saving</h3>${report(PR)}
+        ${PR.issues.length ? `<details style="margin-top:8px"><summary>Show ${PR.issues.length} cross-check notes</summary>${issuesTable(PR, 'pendingIssues')}</details>` : ''}
+        <div class="savebar"><label>Title <input id="saveTitle" class="inl" value="${esc(title)}"></label>
+        <label>Batch <input id="saveBatch" class="inl n wide" value="${esc(bm ? bm[1] + '-' + bm[2] : '')}" placeholder="e.g. 2024-26"></label>
+        <button class="btn primary" id="btnSave">Save for everyone</button><button class="btn" id="btnDiscard">Discard</button></div>
+        ${dup ? `<p class="warnline">A result set called “${esc(title)}” already exists. Saving adds a second copy – delete the old one in Result sets if this replaces it.</p>` : ''}</div>`;
+    }
+    return h;
+  };
+  V.uploadAfter = function () {
+    const d = $('#drop'); if (!d) return;
+    d.onclick = () => $('#file').click();
+    d.ondragover = e => { e.preventDefault(); d.classList.add('over'); };
+    d.ondragleave = () => d.classList.remove('over');
+    d.ondrop = e => { e.preventDefault(); d.classList.remove('over'); handleFiles([...e.dataTransfer.files]); };
+    const s = $('#btnSave');
+    if (s) s.onclick = async () => {
+      s.disabled = true; s.textContent = 'Saving…';
+      try {
+        const r = await api('POST', '/api/results', { title: $('#saveTitle').value, batch: $('#saveBatch').value, dataset: pending });
+        pending = null; resultList = await api('GET', '/api/results');
+        await openResult(r.id); toast('Saved. Everyone can now see these results.');
+      } catch (e) { showErr(e); s.disabled = false; s.textContent = 'Save for everyone'; }
+    };
+    const x = $('#btnDiscard'); if (x) x.onclick = () => { pending = null; render(); };
+  };
+
+  V.results = function () {
+    return `<h2>Result sets</h2><p class="sub">Every uploaded result sheet is kept here. Click one to open it; all screens then show that result set.</p>
+    ${table('resultSets', [
+      { key: 'open', label: '', noExport: 1, html: r => (r.id === currentId ? '<span class="pill good">Open</span> ' : '') + (canEdit() ? `<button class="btn small" data-act="rename|${r.id}">Rename</button> <button class="btn small danger" data-act="delete|${r.id}">Delete</button>` : '') },
+      { key: 'title', label: 'Title' }, { key: 'batch', label: 'Batch' }, { key: 'program', label: 'Program' }, { key: 'semester', label: 'Sem' },
+      { key: 'examYear', label: 'Exam' }, { key: 'students', label: 'Students', num: 1 }, { key: 'uploadedBy', label: 'Uploaded by' },
+      { key: 'uploadedAt', label: 'Uploaded on', get: r => when(r.uploadedAt), sortv: r => r.uploadedAt },
+    ], resultList, { noun: 'result sets', sheet: 'Result sets', onRow: r => openResult(r.id).catch(showErr) })}`;
+  };
+
+  V.users = function () {
+    return `<h2>Users & activity</h2>
+    <div class="card"><h3>Add a user</h3><p class="sub"><b>Admin</b>: everything, including users. <b>Exam cell</b>: upload and delete results, edit subject names and rules. <b>Viewer</b>: view and export only. New users must change the temporary password at first sign-in.</p>
+      <form class="filters" id="addUser" autocomplete="off">
+        <input id="nuName" placeholder="Full name" required>
+        <input id="nuUser" placeholder="Username" required pattern="[A-Za-z0-9._\\-]{3,50}">
+        <select id="nuRole"><option value="viewer">Viewer</option><option value="exam">Exam cell</option><option value="admin">Admin</option></select>
+        <input id="nuPass" placeholder="Temporary password" value="${tempPassword()}" required>
+        <button class="btn primary" type="submit">Add user</button></form></div>
+    <div class="card"><h3>Users</h3><div id="userList" class="muted">Loading…</div></div>
+    <div class="card"><h3>Activity log</h3><p class="sub">Sign-ins, uploads, deletions and changes (latest 500).</p><div id="auditList" class="muted">Loading…</div></div>`;
+  };
+  V.usersAfter = async function () {
+    $('#addUser').onsubmit = async e => {
+      e.preventDefault();
+      const body = { name: $('#nuName').value, username: $('#nuUser').value, role: $('#nuRole').value, password: $('#nuPass').value };
+      try {
+        await api('POST', '/api/users', body);
+        openInfo('User added', `<p>Give these sign-in details to <b>${esc(body.name)}</b>. They will be asked to choose their own password.</p>
+          <div class="kv"><div><span>Address</span><b>${esc(location.origin)}</b></div><div><span>Username</span><b>${esc(body.username)}</b></div><div><span>Temporary password</span><b>${esc(body.password)}</b></div></div>`);
+        render();
+      } catch (err) { showErr(err); }
+    };
+    try {
+      const [users, log] = await Promise.all([api('GET', '/api/users'), api('GET', '/api/audit')]);
+      if (view !== 'users') return;
+      $('#userList').outerHTML = `<div>${table('users', [
+        { key: 'name', label: 'Name' }, { key: 'username', label: 'Username' },
+        { key: 'role', label: 'Role', xv: u => ROLE_LABEL[u.role], html: u => `<select class="inl" data-urole="${u.id}" ${u.id === me.id ? 'disabled title="You cannot change your own role"' : ''}>${['admin', 'exam', 'viewer'].map(r => `<option value="${r}" ${u.role === r ? 'selected' : ''}>${ROLE_LABEL[r]}</option>`).join('')}</select>` },
+        { key: 'active', label: 'Status', xv: u => u.active ? 'Active' : 'Disabled', html: u => (u.active ? '<span class="pill good">✓ Active</span>' : '<span class="pill neutral">Disabled</span>') + (u.mustChange ? ' <span class="pill warn">Temp password</span>' : '') },
+        { key: 'lastLogin', label: 'Last sign-in', get: u => when(u.lastLogin), sortv: u => u.lastLogin || '' },
+        { key: 'act', label: '', noExport: 1, html: u => u.id === me.id ? '<span class="muted">This is you</span>' :
+          `<button class="btn small" data-act="reset|${u.id}">Reset password</button> <button class="btn small" data-act="${u.active ? 'disable' : 'enable'}|${u.id}">${u.active ? 'Disable' : 'Enable'}</button> <button class="btn small danger" data-act="deluser|${u.id}">Delete</button>` },
+      ], users, { noun: 'users', sheet: 'Users' })}</div>`;
+      ui.usersById = Object.fromEntries(users.map(u => [u.id, u]));
+      $('#auditList').outerHTML = `<div>${table('audit', [
+        { key: 'at', label: 'When', get: a => when(a.at), sortv: a => a.at }, { key: 'username', label: 'User' }, { key: 'action', label: 'Action' },
+        { key: 'detail', label: 'Detail', wrap: true }, { key: 'ip', label: 'From' }], log, { noun: 'events', sheet: 'Activity log' })}</div>`;
+    } catch (e) { showErr(e); }
+  };
+
+  async function doAction(spec) {
+    const [act, idStr] = spec.split('|'); const id = +idStr;
+    try {
+      if (act === 'rename' || act === 'delete') {
+        const r = resultList.find(x => x.id === id); if (!r) return;
+        if (act === 'rename') {
+          const title = prompt('Title for this result set:', r.title); if (title == null || !title.trim()) return;
+          const batch = prompt('Batch (optional):', r.batch || ''); if (batch == null) return;
+          await api('PATCH', '/api/results/' + id, { title, batch }); toast('Renamed');
+        } else {
+          if (!confirm(`Delete “${r.title}” (${r.students} students) for everyone? This cannot be undone.`)) return;
+          await api('DELETE', '/api/results/' + id); toast('Deleted');
+          if (id === currentId) { currentId = null; dataset = null; reanalyze(); }
+        }
+        resultList = await api('GET', '/api/results'); renderHeader(); render();
+      } else {
+        const u = (ui.usersById || {})[id]; if (!u) return;
+        if (act === 'reset') {
+          const pw = tempPassword();
+          if (!confirm(`Reset the password for ${u.name}? They will be signed out and must choose a new password.`)) return;
+          await api('PATCH', '/api/users/' + id, { password: pw });
+          openInfo('Password reset', `<p>New temporary password for <b>${esc(u.name)}</b> (${esc(u.username)}):</p><div class="kv"><div><span>Temporary password</span><b>${esc(pw)}</b></div></div>`);
+        } else if (act === 'disable' || act === 'enable') {
+          await api('PATCH', '/api/users/' + id, { active: act === 'enable' }); toast(act === 'enable' ? 'User enabled' : 'User disabled and signed out');
+        } else if (act === 'deluser') {
+          if (!confirm(`Delete the account of ${u.name} (${u.username})? Their past activity stays in the log.`)) return;
+          await api('DELETE', '/api/users/' + id); toast('User deleted');
+        }
+        render();
+      }
+    } catch (e) { showErr(e); }
+  }
+
+  // ---------- accounts & sign-in ----------
+  function openInfo(title, html) {
+    $('#modalBox').innerHTML = `<div class="head"><h2>${esc(title)}</h2><button class="btn small" data-close>Close</button></div>${html}`;
+    $('#modal').classList.add('on');
+  }
+  function openAccount() {
+    openInfo('My account', `<div class="kv"><div><span>Name</span><b>${esc(me.name)}</b></div><div><span>Username</span><b>${esc(me.username)}</b></div><div><span>Role</span><b>${ROLE_LABEL[me.role]}</b></div></div>
+      <form id="pwForm" class="pwform"><h3>Change password</h3>
+        <label>Current password <input type="password" id="pwCur" autocomplete="current-password" required></label>
+        <label>New password <input type="password" id="pwNew" autocomplete="new-password" required minlength="8"></label>
+        <label>Repeat new password <input type="password" id="pwNew2" autocomplete="new-password" required></label>
+        <div class="err" id="pwErr"></div><button class="btn primary" type="submit">Change password</button></form>
+      <div style="margin-top:16px;border-top:1px solid var(--border);padding-top:14px"><button class="btn" id="btnLogout">Sign out</button></div>`);
+    $('#pwForm').onsubmit = async e => {
+      e.preventDefault();
+      if ($('#pwNew').value !== $('#pwNew2').value) { $('#pwErr').textContent = 'The new passwords do not match.'; return; }
+      try { await api('POST', '/api/me/password', { current: $('#pwCur').value, password: $('#pwNew').value }); $('#modal').classList.remove('on'); toast('Password changed. Other devices were signed out.'); }
+      catch (err) { $('#pwErr').textContent = err.message; }
+    };
+    $('#btnLogout').onclick = logout;
+  }
+  async function logout() {
+    try { await api('POST', '/api/logout'); } catch (e) { /* ignore */ }
+    me = null; dataset = null; pending = null; R = null; resultList = []; currentId = null;
+    $('#modal').classList.remove('on'); showAuth('login');
+  }
+  function showAuth(mode, msg) {
+    document.body.classList.add('locked');
+    const a = $('#auth'); a.hidden = false;
+    const T = {
+      login: ['Sign in', 'Use the username and password given to you by the admin.', 'Sign in'],
+      setup: ['Create the admin account', 'This is the first time the system has been opened. The admin account you create here can add the other users.', 'Create admin account'],
+      change: ['Choose your own password', `Welcome${me ? ', ' + esc(me.name) : ''}. Your password was set by an admin – please choose a new one to continue.`, 'Save password'],
+    }[mode];
+    const f = (id, label, type, ac, extra) => `<label for="${id}">${label}</label><input id="${id}" type="${type}" autocomplete="${ac}" required ${extra || ''}>`;
+    const fields = mode === 'login' ? f('aUser', 'Username', 'text', 'username', 'autofocus') + f('aPass', 'Password', 'password', 'current-password')
+      : mode === 'setup' ? f('aName', 'Your full name', 'text', 'name', 'autofocus') + f('aUser', 'Username', 'text', 'username', 'pattern="[A-Za-z0-9._\\-]{3,50}"') + f('aPass', 'Password (8+ characters, letters and numbers)', 'password', 'new-password', 'minlength="8"') + f('aPass2', 'Repeat password', 'password', 'new-password')
+      : f('aCur', 'Temporary password', 'password', 'current-password', 'autofocus') + f('aPass', 'New password (8+ characters, letters and numbers)', 'password', 'new-password', 'minlength="8"') + f('aPass2', 'Repeat new password', 'password', 'new-password');
+    a.innerHTML = `<form class="authbox" id="authForm"><div class="brand">Result Analyzer</div><h2>${T[0]}</h2><p class="sub">${T[1]}</p>${fields}
+      <div class="err" id="authErr">${esc(msg || '')}</div><button class="btn primary" type="submit">${T[2]}</button>
+      ${mode === 'change' ? '<button type="button" class="btn" id="authOut">Sign out</button>' : ''}</form>`;
+    const err = t => $('#authErr').textContent = t;
+    if ($('#authOut')) $('#authOut').onclick = logout;
+    $('#authForm').onsubmit = async e => {
+      e.preventDefault();
+      const btn = e.target.querySelector('button[type=submit]'); btn.disabled = true;
+      try {
+        if (mode !== 'login' && $('#aPass').value !== $('#aPass2').value) throw new Error('The passwords do not match.');
+        if (mode === 'login') { const r = await api('POST', '/api/login', { username: $('#aUser').value, password: $('#aPass').value }); me = r.user; }
+        else if (mode === 'setup') { await api('POST', '/api/setup', { name: $('#aName').value, username: $('#aUser').value, password: $('#aPass').value }); me = (await api('GET', '/api/me')).user; }
+        else { await api('POST', '/api/me/password', { current: $('#aCur').value, password: $('#aPass').value }); me.mustChange = false; }
+        if (me.mustChange) return showAuth('change');
+        await enterApp();
+      } catch (x) { err(x.message); btn.disabled = false; }
+    };
+  }
+  async function boot() {
+    try {
+      const st = await api('GET', '/api/status');
+      me = st.user || null;
+      if (!me) return showAuth(st.setupNeeded ? 'setup' : 'login');
+      if (me.mustChange) return showAuth('change');
+      await enterApp();
+    } catch (e) {
+      $('#auth').innerHTML = `<div class="authbox"><div class="brand">Result Analyzer</div><h2>Cannot reach the server</h2><p class="sub">Make sure the Result Analyzer server is running, then reload this page.</p></div>`;
+    }
+  }
+  async function enterApp() {
+    const [subs, rl, list] = await Promise.all([api('GET', '/api/subjects'), api('GET', '/api/rules'), api('GET', '/api/results')]);
+    master = withHandbook(subs || {}); rules = Object.assign({}, A.DEFAULT_RULES, rl || {}); resultList = list || [];
+    $('#auth').hidden = true; document.body.classList.remove('locked');
+    const saved = +localStorage.getItem(LS_CUR);
+    const pick = resultList.find(r => r.id === saved) || resultList[0];
+    currentId = null; dataset = null; reanalyze();
+    if (pick) { await openResult(pick.id); }
+    else { view = canEdit() ? 'upload' : 'results'; renderHeader(); render(); }
+  }
+  async function openResult(id) {
+    const r = await api('GET', '/api/results/' + id);
+    currentId = id; dataset = r.dataset; localStorage.setItem(LS_CUR, String(id));
+    for (const k of Object.keys(ui)) if (k !== 'masterOnly') delete ui[k];
+    reanalyze();
+    if (!NEEDS_DATA.has(view)) view = 'overview';
+    renderHeader(); render(); window.scrollTo(0, 0);
+  }
+
+  V.overview = function () {
+    const S = R.students, n = S.length, pass = S.filter(s => s.pass), fail = n - pass.length;
+    const passPct = n ? pass.length / n * 100 : 0;
+    const dist = S.filter(s => s.pass && s.pct >= 70).length;
+    const L = I.learners;
+    const gradeOrder = ['O', 'A+', 'A', 'B+', 'B', 'C', 'P', 'F'];
+    const gc = {}; S.forEach(s => gc[s.grade] = (gc[s.grade] || 0) + 1);
+    const grades = gradeOrder.filter(g => gc[g]);
+    const subs = Object.values(R.subjects);
+    const health = { Strong: 0, Moderate: 0, Low: 0 }; subs.forEach(x => health[I.subjects[x.code].health]++);
+    const ranked = subs.slice().sort((a, b) => ({ Low: 0, Moderate: 1, Strong: 2 }[I.subjects[a.code].health] - { Low: 0, Moderate: 1, Strong: 2 }[I.subjects[b.code].health]) || a.passPct - b.passPct);
+    const topRows = subs.filter(x => !/^\d{2}[A-Z]+8/.test(x.code) || subs.length < 8).sort((a, b) => a.avgTotal - b.avgTotal).slice(0, 8)
+      .map(x => ({ label: subjName(x.code) || x.code, full: subjLabel(x.code), top: x.max, avg: x.avgTotal, low: x.min, go: 'subjects|sel|' + x.code }));
+    const sg = I.sgpaStats;
+    return `<div class="cardh" style="margin-bottom:6px"><div><h2>Overview</h2><p class="sub" style="margin:0">${esc(resultTitle())}</p></div>
+      <span class="chip" data-view="insights">Research insights →</span></div>
+    <div class="tiles" style="margin-top:14px">
+      ${tile('Students appeared', n, `${Object.keys(R.subjects).length} subjects`, 'students')}
+      ${tile('Pass percentage', passPct.toFixed(1) + '%', `${pass.length} cleared all subjects`, 'passed')}
+      ${tile('With failures', fail, `${S.reduce((a, s) => a + s.failCount, 0)} failed subject entries`, 'failed')}
+      ${tile('Average SGPA', fmt(sg.mean, 2), `median ${fmt(sg.median, 2)} · SD ${fmt(sg.sd, 2)}`)}
+      ${tile('Distinction & above', dist, `${(dist / n * 100).toFixed(1)}% scored 70%+`, 'passed')}
+      ${tile('Advanced learners', L.advanced.length, `${L.slow.length} slow learners`, 'insights')}
+    </div>
+    <div class="split">
+      <div class="card"><div class="cardh"><h3>Batch performance</h3><span class="chip static">${esc(R.meta.examYear || '')}</span></div>
+        <div class="ringwrap">${rings([{ label: 'Pass percentage', v: passPct, color: '#2f7bff' }, { label: 'Average % of marks', v: I.pctStats.mean, color: '#4aa3ff' }, { label: 'Distinction & above', v: dist / n * 100, color: '#9fd0ff' }], 200)}
+          <div class="capside"><div class="bignum">${passPct.toFixed(1)}%</div><div class="biglab">Pass percentage</div>
+          ${dlist([{ color: '#2f7bff', v: passPct.toFixed(0) + '%', label: 'Passed every subject' }, { color: '#4aa3ff', v: fmt(I.pctStats.mean, 0) + '%', label: 'Average % of marks' }, { color: '#9fd0ff', v: (dist / n * 100).toFixed(0) + '%', label: 'Distinction & above (70%+)' }])}</div></div></div>
+      <div class="card"><div class="cardh"><h3>Grade distribution</h3><span class="chip" data-view="passed">View all</span></div>
+        <div style="display:flex;gap:22px;align-items:stretch;flex-wrap:wrap">
+          <div style="flex:1;min-width:260px">${caps(grades.map(g => ({ label: g, v: gc[g], cls: g === 'F' ? 'cbad' : undefined, tip: `${g}: ${gc[g]} students (${(gc[g] / n * 100).toFixed(1)}%)`, go: g === 'F' ? 'failed' : 'passed|grade|' + g })))}</div>
+          <div class="capside"><div class="bignum">${n}</div><div class="biglab">Students graded</div>
+            ${dlist(grades.map((g, i) => ({ color: g === 'F' ? '#e0585a' : ['#2f7bff', '#4f9bd6', '#8cc4f2', '#cfdced', '#5e6b80'][Math.min(i, 4)], v: gc[g], label: g === 'F' ? 'With failures' : 'Grade ' + g })))}</div></div></div>
+    </div>
+    <div class="split">
+      <div class="card"><div class="cardh"><h3>Subject health</h3><span class="chip" data-view="subjects">View all</span></div>
+        <div class="legend"><span>${healthTag('Strong')} ${health.Strong}</span><span>${healthTag('Moderate')} ${health.Moderate}</span><span>${healthTag('Low')} ${health.Low}</span></div>
+        ${ranked.slice(0, 3).map(x => subjectCard(x.code)).join('')}</div>
+      <div class="card"><div class="cardh"><h3>Subjects vs topper</h3><span class="chip static">lowest average first</span></div>${pillRows(topRows)}
+        <h3 style="margin-top:22px">Needs attention</h3>
+        <div class="lcards" style="margin:0">
+          <div class="lcard" data-go="failed"><div class="muted">Students with failures</div><div class="n">${fail}</div></div>
+          <div class="lcard" data-go="insights|tab|border"><div class="muted">Missed SEE pass by ≤ ${rules.borderline}</div><div class="n">${I.borderline.justFailed.length}</div></div>
+          <div class="lcard" data-go="insights|tab|risk"><div class="muted">Weak internals (early warning)</div><div class="n">${I.atRisk.length}</div></div></div></div>
+    </div>`;
+  };
+  function resultTitle() { const r = resultList.find(x => x.id === currentId); return r ? r.title + (r.batch ? ' · Batch ' + r.batch : '') : ''; }
+
+  V.insights = function () {
+    const f = U('insights', { tab: 'learners', lv: 'slow' }); if (!f.tab) f.tab = 'learners'; if (!['advanced', 'average', 'slow'].includes(f.lv)) f.lv = 'slow';
+    const n = R.students.length, L = I.learners;
+    const tabs = [['learners', 'Learner levels'], ['stats', 'Subject statistics'], ['border', 'Borderline marks'], ['risk', 'Early warning'], ['naac', 'Pass % & classes']];
+    let h = `<h2>Research insights</h2><p class="sub">Measures used in result-analysis reports and NAAC / IQAC documentation, worked out from this result set. Every table exports to Excel.</p>
+      <div class="seg noprint" style="margin-bottom:16px">${tabs.map(([k, l]) => `<button class="${f.tab === k ? 'on' : ''}" data-seg="insights|tab|${k}">${l}</button>`).join('')}</div>`;
+    if (f.tab === 'learners') {
+      const lc = (k, label, color, desc) => `<div class="lcard ${f.lv === k ? 'on' : ''}" data-seg="insights|lv|${k}"><div class="muted">${label}</div><div class="n">${L[k].length}</div>
+        <div class="muted" style="font-size:12px">${(L[k].length / n * 100).toFixed(1)}% · ${desc}</div><div class="bar"><div style="width:${L[k].length / n * 100}%;background:${color}"></div></div></div>`;
+      h += `<div class="note">NAAC 2.2.1 asks how the institution identifies <b>slow and advanced learners</b>. Here a student is an <b>advanced learner</b> at ≥ ${rules.advPct}% of total marks with every subject passed, and a <b>slow learner</b> below ${rules.slowPct}% or with any failed subject. Change the thresholds in <a href="#" data-view="master">Subject names & rules</a>.</div>
+        <div class="lcards">${lc('advanced', 'Advanced learners', '#2f7bff', `≥ ${rules.advPct}% marks`)}${lc('average', 'Average learners', '#9fd0ff', `${rules.slowPct}–${rules.advPct}%`)}${lc('slow', 'Slow learners', '#e0585a', `< ${rules.slowPct}% or failed`)}</div>
+        <div class="card">${table('learners', [
+          { key: 'sno', label: 'S.No', num: 1 }, { key: 'usn', label: 'USN' }, { key: 'name', label: 'Name' }, { key: 'group', label: 'Group' },
+          { key: 'pct', label: '% marks', num: 1, dec: 2 }, { key: 'sgpa', label: 'SGPA', num: 1, dec: 2 }, { key: 'failCount', label: 'Failed', num: 1 },
+          { key: 'weak', label: 'Weakest subject', get: s => { const m = s.marks.slice().sort((a, b) => (a.total || 0) - (b.total || 0))[0]; return m ? `${m.code} (${fmt(m.total)})` : ''; } },
+          { key: 'cat', label: 'Level', get: s => ({ advanced: 'Advanced', average: 'Average', slow: 'Slow' })[s.learner] },
+        ], L[f.lv], { noun: 'students', sheet: ({ advanced: 'Advanced learners', average: 'Average learners', slow: 'Slow learners' })[f.lv], sort: 'pct', dir: f.lv === 'slow' ? 1 : -1, onRow: openStudent })}</div>`;
+    } else if (f.tab === 'stats') {
+      const rows = Object.values(R.subjects).map(S => Object.assign({ S, X: I.subjects[S.code] }));
+      h += `<div class="note"><b>Performance index</b> = average grade point × 10 (fails count as 0). <b>Skew</b> below 0 means most students scored above the average; above 0 means most scored below it. <b>CIA–SEE r</b> is the correlation between internal and final-exam marks: near 1 means internals predict the exam well; below 0.3 suggests internal marks may not reflect exam performance. A subject is flagged when its fail rate, average, spread, skew or CIA–SEE gap crosses the usual warning thresholds.</div>
+      <div class="card">${table('substats', [
+        { key: 'code', label: 'Code', get: r => r.S.code }, { key: 'name', label: 'Subject', get: r => subjName(r.S.code) },
+        { key: 'health', label: 'Health', get: r => r.X.health, html: r => healthTag(r.X.health), sortv: r => ({ Low: 0, Moderate: 1, Strong: 2 })[r.X.health] },
+        { key: 'n', label: 'Students', num: 1, get: r => r.S.appeared }, { key: 'pass', label: 'Pass %', num: 1, dec: 1, get: r => r.S.passPct },
+        { key: 'mean', label: 'Mean', num: 1, dec: 1, get: r => r.X.stats.mean }, { key: 'median', label: 'Median', num: 1, dec: 1, get: r => r.X.stats.median },
+        { key: 'sd', label: 'SD', num: 1, dec: 1, get: r => r.X.stats.sd }, { key: 'skew', label: 'Skew', num: 1, dec: 2, get: r => r.X.stats.skew },
+        { key: 'iqr', label: 'Middle 50%', get: r => `${fmt(r.X.stats.q1, 0)}–${fmt(r.X.stats.q3, 0)}` },
+        { key: 'max', label: 'Max', num: 1, get: r => r.X.stats.max }, { key: 'min', label: 'Min', num: 1, get: r => r.X.stats.min },
+        { key: 'pi', label: 'Perf. index', num: 1, dec: 1, get: r => r.X.pi }, { key: 'r', label: 'CIA–SEE r', num: 1, dec: 2, get: r => r.X.r },
+        { key: 'gap', label: 'CIA−SEE gap', num: 1, dec: 1, get: r => r.S.gap },
+        { key: 'flags', label: 'Flags', wrap: true, get: r => r.X.flags.join('; ') },
+      ], rows, { noun: 'subjects', sheet: 'Subject statistics', sort: 'health', dir: 1, onRow: r => go('subjects', { sel: r.S.code }) })}</div>`;
+    } else if (f.tab === 'border') {
+      const B = I.borderline, pm = rules.seeMax * rules.seeMinPct / 100;
+      const cols = extra => [{ key: 'usn', label: 'USN', get: r => r.st.usn }, { key: 'name', label: 'Name', get: r => r.st.name }, { key: 'code', label: 'Subject', get: r => r.m.code },
+        { key: 'sn', label: 'Subject name', get: r => subjName(r.m.code) }, { key: 'cia', label: 'CIA', num: 1, get: r => r.m.cia }, { key: 'see', label: 'SEE', num: 1, get: r => r.m.see }].concat(extra);
+      h += `<div class="note">SEE pass mark is ${pm} / ${rules.seeMax}. These lists help plan revaluation, moderation and remedial support. The margin (${rules.borderline} marks) can be changed in Subject names & rules.</div>
+      <div class="grid g2"><div class="card"><div class="cardh"><h3>Missed the SEE pass mark by ≤ ${rules.borderline}</h3><span class="pill bad">${B.justFailed.length}</span></div>
+        ${table('justFailed', cols([{ key: 'short', label: 'Short by', num: 1, get: r => r.short }]), B.justFailed, { noun: 'entries', sheet: 'Just failed SEE', sort: 'short', dir: 1, onRow: r => openStudent(r.st) })}</div>
+      <div class="card"><div class="cardh"><h3>Passed SEE with < ${rules.borderline} marks to spare</h3><span class="pill warn">${B.justPassed.length}</span></div>
+        ${table('justPassed', cols([{ key: 'margin', label: 'Margin', num: 1, get: r => r.margin }]), B.justPassed, { noun: 'entries', sheet: 'Scraped through SEE', sort: 'margin', dir: 1, onRow: r => openStudent(r.st) })}</div></div>`;
+    } else if (f.tab === 'risk') {
+      h += `<div class="note">Students whose internal (CIA) marks are below 50% in three or more subjects, or in two or more with a failure. Weak internals usually show up before final-exam failures, so these students are good candidates for mentoring and remedial classes.</div>
+      <div class="card">${table('risk', [{ key: 'usn', label: 'USN', get: r => r.st.usn }, { key: 'name', label: 'Name', get: r => r.st.name }, { key: 'group', label: 'Group', get: r => r.st.group },
+        { key: 'n', label: 'Weak CIA subjects', num: 1, get: r => r.weak.length },
+        { key: 'list', label: 'Subjects (CIA)', wrap: true, get: r => r.weak.map(m => `${m.code} (${m.cia}/${m.ciaMax})`).join(', ') },
+        { key: 'res', label: 'Result', get: r => r.st.pass ? 'Pass' : `Fail (${r.st.failCount})`, html: r => resultPill(r.st) }],
+        I.atRisk, { noun: 'students', sheet: 'Early warning', sort: 'n', dir: -1, onRow: r => openStudent(r.st) })}</div>`;
+    } else {
+      const order = ['Outstanding', 'First Class Exemplary', 'First Class Distinction', 'First Class', 'Higher Second Class', 'Second Class', 'Pass Class', 'Fail / Re-appear'];
+      const pass = R.students.filter(s => s.pass).length;
+      const rows = order.filter(k => I.classes[k]).map(k => ({ k, n: I.classes[k], pct: +(I.classes[k] / n * 100).toFixed(2) }));
+      h += `<div class="note">Summary in the format used for NAAC 2.6.3 (pass percentage) and annual result-analysis reports. Classes follow the handbook's % of marks bands.</div>
+      <div class="grid g2"><div class="card"><h3>Pass percentage</h3>${table('naacpass', [{ key: 'prog', label: 'Programme' }, { key: 'sem', label: 'Semester' }, { key: 'exam', label: 'Exam' },
+          { key: 'app', label: 'Appeared', num: 1 }, { key: 'pass', label: 'Passed', num: 1 }, { key: 'pct', label: 'Pass %', num: 1, dec: 2 }],
+          [{ prog: R.meta.program || '', sem: R.meta.semester || '', exam: R.meta.examYear || '', app: n, pass, pct: +(pass / n * 100).toFixed(2) }], { noun: 'rows', sheet: 'Pass percentage' })}
+        <h3 style="margin-top:18px">By specialisation group</h3>${table('naacgroup', [{ key: 'g', label: 'Group' }, { key: 'app', label: 'Appeared', num: 1 }, { key: 'pass', label: 'Passed', num: 1 }, { key: 'pct', label: 'Pass %', num: 1, dec: 1 }],
+          groups().map(g => { const ss = R.students.filter(s => s.group === g), p = ss.filter(s => s.pass).length; return { g, app: ss.length, pass: p, pct: +(p / ss.length * 100).toFixed(1) }; }), { noun: 'groups', sheet: 'Pass % by group', sort: 'app', dir: -1 })}</div>
+      <div class="card"><h3>Class / division</h3>${caps(rows.map((r, i) => ({ label: r.k.replace(' / Re-appear', ''), v: r.n, cls: /Fail/.test(r.k) ? 'cbad' : undefined, tip: `${r.k}: ${r.n} (${r.pct}%)` })))}
+        <div style="margin-top:14px">${table('classes', [{ key: 'k', label: 'Class' }, { key: 'n', label: 'Students', num: 1 }, { key: 'pct', label: '%', num: 1, dec: 2 }], rows, { noun: 'classes', sheet: 'Class summary' })}</div></div></div>`;
+    }
+    return h;
+  };
+
+  V.compare = function () {
+    const f = U('compare', { ids: '' });
+    if (resultList.length < 2) return `<h2>Compare result sets</h2><div class="empty"><p>Upload at least two result sets (for example two semesters of the same batch, or the same semester for two batches) to compare them.</p></div>`;
+    const chosen = (f.ids ? f.ids.split(',').map(Number) : resultList.slice(0, 2).map(r => r.id)).filter(id => resultList.some(r => r.id === id)).sort((a, b) => a - b);   // oldest upload first
+    let h = `<h2>Compare result sets</h2><p class="sub">Trends across semesters or batches. Students who appear in more than one set (same USN) get a running CGPA and a trend.</p>
+      <div class="card noprint"><h3>Choose result sets</h3><div class="filters">${resultList.map(r => `<label class="chip"><input type="checkbox" data-cmp="${r.id}" ${chosen.includes(r.id) ? 'checked' : ''}> ${esc(r.title)}${r.batch ? ' · ' + esc(r.batch) : ''}</label>`).join('')}</div></div>`;
+    const C = compareCache[chosen.join(',')];
+    if (chosen.length < 2) return h + '<div class="empty">Tick at least two result sets.</div>';
+    if (!C) { loadCompare(chosen); return h + '<div class="empty">Loading result sets…</div>'; }
+    const S = C.sets;
+    h += `<div class="grid g2"><div class="card"><h3>Pass percentage</h3>${caps(S.map((s, i) => ({ label: s.title, v: s.passPct, text: s.passPct.toFixed(1) + '%', tip: `${s.title}: ${s.passed}/${s.n} passed` })), true)}</div>
+      <div class="card"><h3>Average SGPA</h3>${caps(S.map(s => ({ label: s.title, v: s.avgSgpa || 0, text: fmt(s.avgSgpa, 2), tip: `${s.title}: average SGPA ${fmt(s.avgSgpa, 2)}` })), true)}</div></div>
+      <div class="card">${table('cmpSets', [{ key: 'title', label: 'Result set' }, { key: 'n', label: 'Students', num: 1 }, { key: 'passed', label: 'Passed', num: 1 },
+        { key: 'passPct', label: 'Pass %', num: 1, dec: 2 }, { key: 'avgSgpa', label: 'Avg SGPA', num: 1, dec: 2 }, { key: 'avgPct', label: 'Avg % marks', num: 1, dec: 2 },
+        { key: 'distinction', label: 'Distinction+', num: 1 }, { key: 'subjects', label: 'Subjects', num: 1 }], S, { noun: 'result sets', sheet: 'Comparison' })}</div>`;
+    h += `<div class="card"><div class="cardh"><h3>Students across these sets</h3><span class="chip static">${C.students.length} matched by USN</span></div>
+      ${C.students.length ? table('cmpStudents', [{ key: 'usn', label: 'USN' }, { key: 'name', label: 'Name' }].concat(S.map((s, i) => ({ key: 's' + i, label: short(s.title) + ' SGPA', num: 1, dec: 2, get: x => x.sems[i] ? x.sems[i].sgpa : null }))).concat([
+        { key: 'cgpa', label: 'CGPA', num: 1, dec: 2 }, { key: 'trend', label: 'Trend', num: 1, dec: 2, html: x => x.trend == null ? '–' : `<span class="${x.trend < -0.5 ? 'cellbad' : ''}">${x.trend > 0 ? '▲' : x.trend < 0 ? '▼' : '•'} ${Math.abs(x.trend).toFixed(2)}</span>` },
+        { key: 'backlogs', label: 'Backlogs', num: 1, html: x => x.backlogs ? `<span class="cellbad">${x.backlogs}</span>` : '0' }]),
+        C.students, { noun: 'students', sheet: 'CGPA across sets', sort: 'trend', dir: 1 }) : '<p class="muted">No USN appears in more than one of the chosen sets – these look like different batches, so only the set-level comparison applies.</p>'}
+      <p class="muted" style="font-size:12px;margin-top:10px">CGPA = credit-weighted grade points across the chosen sets; shown only when the student has no failed subject in them. Trend = last SGPA − first SGPA.</p></div>`;
+    return h;
+  };
+  const short = t => t.length > 22 ? t.slice(0, 21) + '…' : t;
+  const compareCache = {};
+  async function loadCompare(ids) {
+    try {
+      const sets = await Promise.all(ids.map(id => api('GET', '/api/results/' + id)));
+      compareCache[ids.join(',')] = A.compare(sets.map(r => ({ title: r.title + (r.batch ? ' (' + r.batch + ')' : ''), R: A.analyze(r.dataset, master, rules) })));
+      if (view === 'compare') render();
+    } catch (e) { showErr(e); }
+  }
+
+  function studentCols(extra) {
+    return [
+      { key: 'rank', label: 'Rank', num: 1 }, { key: 'sno', label: 'S.No', num: 1 }, { key: 'usn', label: 'USN' }, { key: 'name', label: 'Name' },
+      { key: 'group', label: 'Specialisation group' },
+      { key: 'res', label: 'Result', html: resultPill, xv: s => s.pass ? 'Pass' : `Fail (${s.failCount})`, sortv: s => s.failCount },
+      { key: 'sgpa', label: 'SGPA', num: 1, dec: 2 }, { key: 'grade', label: 'Grade' }, { key: 'pct', label: '% marks', num: 1, dec: 2 },
+      { key: 'classDesc', label: 'Class' },
+    ].concat(extra || []);
+  }
+  function subjectMarkCols(list) {
+    return list.map(code => ({ key: 'm_' + code, label: code, num: 1,
+      get: s => { const m = s.marks.find(x => x.code === code); return m ? m.total : null; },
+      sortv: s => { const m = s.marks.find(x => x.code === code); return m ? m.total : null; },
+      html: s => { const m = s.marks.find(x => x.code === code); if (!m) return '<span class="muted">·</span>'; return m.pass ? fmt(m.total) : `<span class="cellbad" data-tip="${esc(A.REASON[m.status])} · CIA ${fmt(m.cia)} SEE ${fmt(m.see)}">${fmt(m.total)}✕</span>`; } }));
+  }
+
+  V.students = function () {
+    const f = U('students', { res: '', grade: '', group: '', code: '', q: '', marks: '' });
+    let rows = R.students.filter(s => textMatch(s, f.q)
+      && (!f.res || (f.res === 'pass' ? s.pass : !s.pass)) && (!f.grade || s.grade === f.grade) && (!f.group || s.group === f.group)
+      && (!f.code || s.marks.some(m => m.code === f.code)) && (!f.cls || s.classDesc === f.cls) && (!f.major || s.major === f.major));
+    const showCodes = f.marks ? (f.code ? [f.code] : codes()) : [];
+    return `<h2>All students</h2><p class="sub">Click a student for the full mark sheet. Turn on subject marks to see every total in one table (failed totals are marked ✕).</p>
+    <div class="filters">${search('students', 'q', 'Search USN or name…')}
+      ${sel('students', 'res', 'Result', [['pass', 'Passed all'], ['fail', 'Has failures']])}
+      ${sel('students', 'grade', 'Grade', ['O', 'A+', 'A', 'B+', 'B', 'C', 'P', 'F'])}
+      ${sel('students', 'cls', 'Class', ['Outstanding', 'First Class Exemplary', 'First Class Distinction', 'First Class', 'Higher Second Class', 'Second Class', 'Pass Class', 'Fail / Re-appear'])}
+      ${sel('students', 'major', 'Major', majors())}
+      ${sel('students', 'group', 'Group', groups())}
+      ${sel('students', 'code', 'Took subject', codes().map(c => [c, subjLabel(c)]))}
+      ${sel('students', 'marks', 'Subject marks', [['1', 'Show']], 'Hide')}</div>
+    ${table('students', studentCols(subjectMarkCols(showCodes)), rows, { noun: 'students', sheet: 'Students', onRow: openStudent, sort: 'sno' })}`;
+  };
+
+  V.passed = function () {
+    const f = U('passed', { grade: '', group: '', cls: '', q: '' });
+    const all = R.students.filter(s => s.pass);
+    const rows = all.filter(s => textMatch(s, f.q) && (!f.grade || s.grade === f.grade) && (!f.group || s.group === f.group) && (!f.cls || s.classDesc === f.cls));
+    const gc = {}; all.forEach(s => gc[s.grade] = (gc[s.grade] || 0) + 1);
+    const cc = {}; all.forEach(s => cc[s.classDesc] = (cc[s.classDesc] || 0) + 1);
+    return `<h2>Passed students</h2><p class="sub">${all.length} of ${R.students.length} students cleared every subject in this semester (${(all.length / R.students.length * 100).toFixed(1)}%).</p>
+    <div class="tiles">${['O', 'A+', 'A', 'B+', 'B', 'C', 'P'].filter(g => gc[g]).map(g => tile('Grade ' + g, gc[g], `${(gc[g] / all.length * 100).toFixed(1)}% of passed`)).join('')}</div>
+    <div class="card"><h3>By class (from % of marks)</h3>${hbars(Object.entries(cc).sort((a, b) => b[1] - a[1]).map(([k, v]) => ({ label: k, v, go: 'passed|cls|' + k })))}</div>
+    <div class="filters">${search('passed', 'q', 'Search USN or name…')}
+      ${sel('passed', 'grade', 'Grade', ['O', 'A+', 'A', 'B+', 'B', 'C', 'P'])}
+      ${sel('passed', 'cls', 'Class', Object.keys(cc))}
+      ${sel('passed', 'group', 'Group', groups())}</div>
+    ${table('passed', studentCols(), rows, { noun: 'students', sheet: 'Passed students', onRow: openStudent, sort: 'rank' })}`;
+  };
+
+  V.failed = function () {
+    const f = U('failed', { code: '', reason: '', count: '', group: '', q: '', mode: 'student' });
+    const all = R.students.filter(s => !s.pass);
+    const failOk = m => !m.pass && (!f.code || m.code === f.code) && (!f.reason || m.status === f.reason);
+    const studs = all.filter(s => textMatch(s, f.q) && (!f.group || s.group === f.group) && s.failed.some(failOk)
+      && (!f.count || (f.count === '3' ? s.failCount >= 3 : s.failCount === +f.count)));
+    const reasons = [...new Set(all.flatMap(s => s.failed.map(m => m.status)))].map(r => [r, A.REASON[r]]);
+    const failCodes = [...new Set(all.flatMap(s => s.failed.map(m => m.code)))].sort();
+    let h = `<h2>Failed students</h2><p class="sub">${all.length} students have ${all.reduce((a, s) => a + s.failCount, 0)} failed subject entries. Use "One row per failed subject" to get the supplementary-exam list.</p>
+    <div class="tiles">${tile('Students with failures', all.length, `${(all.length / R.students.length * 100).toFixed(1)}% of batch`)}
+      ${['SEE', 'NSAR', 'AB', 'NE', 'SHEET'].map(r => { const n = all.reduce((a, s) => a + s.failed.filter(m => m.status === r).length, 0); return n ? tile(A.REASON[r], n, 'subject entries') : ''; }).join('')}
+      ${tile('Failed 1 subject', all.filter(s => s.failCount === 1).length)}${tile('Failed 2 subjects', all.filter(s => s.failCount === 2).length)}${tile('Failed 3 or more', all.filter(s => s.failCount >= 3).length)}</div>
+    <div class="filters">${search('failed', 'q', 'Search USN or name…')}
+      ${sel('failed', 'code', 'Subject', failCodes.map(c => [c, subjLabel(c)]))}
+      ${sel('failed', 'reason', 'Reason', reasons)}
+      ${sel('failed', 'count', 'No. of failures', [['1', '1 subject'], ['2', '2 subjects'], ['3', '3 or more']])}
+      ${sel('failed', 'group', 'Group', groups())}
+      ${sel('failed', 'mode', 'View', [['student', 'One row per student'], ['entry', 'One row per failed subject']], false)}</div>`;
+    if (f.mode === 'entry') {
+      const rows = []; for (const s of studs) for (const m of s.failed) if (failOk(m)) rows.push({ s, m });
+      h += table('failedEntries', [
+        { key: 'usn', label: 'USN', get: r => r.s.usn }, { key: 'name', label: 'Name', get: r => r.s.name },
+        { key: 'code', label: 'Subject code', get: r => r.m.code }, { key: 'sn', label: 'Subject name', get: r => subjName(r.m.code) },
+        { key: 'cia', label: `CIA`, num: 1, get: r => r.m.cia }, { key: 'see', label: 'SEE', num: 1, get: r => r.m.see }, { key: 'total', label: 'Total', num: 1, get: r => r.m.total },
+        { key: 'reason', label: 'Reason', get: r => A.REASON[r.m.status], html: r => statusPill(r.m) + ' <span class="muted">' + esc(A.REASON[r.m.status]) + '</span>', xv: r => A.REASON[r.m.status] },
+        { key: 'group', label: 'Group', get: r => r.s.group },
+      ], rows, { noun: 'failed subject entries', sheet: 'Supplementary list', sort: 'code', onRow: r => openStudent(r.s) });
+    } else {
+      h += table('failed', [
+        { key: 'sno', label: 'S.No', num: 1 }, { key: 'usn', label: 'USN' }, { key: 'name', label: 'Name' }, { key: 'group', label: 'Group' },
+        { key: 'failCount', label: 'Failed', num: 1 },
+        { key: 'subs', label: 'Failed subjects (CIA / SEE)', wrap: true, get: s => s.failed.map(m => `${m.code} (${fmt(m.cia)}/${fmt(m.see)} – ${A.REASON[m.status]})`).join('; '),
+          html: s => s.failed.map(m => `<span class="pill bad" data-tip="${esc(subjLabel(m.code))} · ${esc(A.REASON[m.status])}">${esc(m.code)} · ${fmt(m.cia)}/${fmt(m.see)}</span>`).join(' ') },
+        { key: 'cleared', label: 'Cleared', num: 1, get: s => s.marks.length - s.failCount },
+      ], studs, { noun: 'students', sheet: 'Failed students', sort: 'failCount', dir: -1, onRow: openStudent });
+    }
+    return h;
+  };
+
+  V.subjects = function () {
+    const f = U('subjects', { sel: '', area: '', st: '' });
+    const subs = Object.values(R.subjects).filter(s => !f.area || s.area === f.area);
+    let h = `<h2>Subject-wise analysis</h2><p class="sub">Click a subject for its mark distribution and student list.</p>
+    <div class="filters">${sel('subjects', 'area', 'Area', [...new Set(Object.values(R.subjects).map(s => s.area))].sort())}</div>
+    ${table('subjects', [
+      { key: 'code', label: 'Code' }, { key: 'name', label: 'Subject name', get: s => subjName(s.code) || '' , html: s => esc(subjName(s.code)) || '<span class="muted">add in Subject names</span>' },
+      { key: 'area', label: 'Area' }, { key: 'credits', label: 'Credits', num: 1 },
+      { key: 'appeared', label: 'Students', num: 1 }, { key: 'passed', label: 'Passed', num: 1 }, { key: 'failed', label: 'Failed', num: 1, html: s => s.failed ? `<span class="cellbad">${s.failed}</span>` : '0' },
+      { key: 'passPct', label: 'Pass %', num: 1, dec: 1 }, { key: 'avgCIA', label: 'Avg CIA', num: 1, dec: 1 }, { key: 'avgSEE', label: 'Avg SEE', num: 1, dec: 1 },
+      { key: 'avgTotal', label: 'Avg total', num: 1, dec: 1 }, { key: 'sd', label: 'Std dev', num: 1, dec: 1 }, { key: 'max', label: 'Highest', num: 1 }, { key: 'min', label: 'Lowest', num: 1 },
+    ].concat(A.BANDS.map(b => ({ key: 'b' + b, label: b, num: 1, get: s => s.bands[b] }))), subs, { noun: 'subjects', sheet: 'Subject analysis', sort: 'code', onRow: s => { ui.subjects.sel = s.code; render(); setTimeout(() => { const d = $('#subDetail'); if (d) d.scrollIntoView({ behavior: 'smooth' }); }, 30); } })}`;
+    const S = f.sel && R.subjects[f.sel];
+    if (S) {
+      const rows = S.entries.filter(x => !f.st || (f.st === 'pass' ? x.m.pass : !x.m.pass)).map(x => ({ s: x.st, m: x.m }));
+      h += `<div class="card" id="subDetail" style="margin-top:16px"><div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px">
+        <div><h3 style="margin-bottom:2px">${esc(subjLabel(S.code))}</h3><div class="muted">${esc(S.area)} · ${fmt(S.credits)} credits · CIA /${S.ciaMax} · SEE /${S.seeMax}</div></div>
+        <button class="btn small" data-close-sub>Close</button></div>
+        <div class="kv"><div><span>Students</span><b>${S.appeared}</b></div><div><span>Passed</span><b>${S.passed}</b></div><div><span>Failed</span><b>${S.failed}</b></div>
+        <div><span>Pass %</span><b>${S.passPct.toFixed(1)}%</b></div><div><span>Avg CIA</span><b>${fmt(S.avgCIA, 1)}</b></div><div><span>Avg SEE</span><b>${fmt(S.avgSEE, 1)}</b></div>
+        <div><span>Avg total</span><b>${fmt(S.avgTotal, 1)}</b></div><div><span>Highest / lowest</span><b>${fmt(S.max)} / ${fmt(S.min)}</b></div></div>
+        <div class="grid g2"><div><h3>Students by total marks</h3>${vbars(A.BANDS.slice().reverse().map(b => ({ label: b, v: S.bands[b], tip: `${b}: ${S.bands[b]} students` })))}</div>
+        <div><h3>Result breakdown</h3>${hbars(Object.entries(S.byStatus).map(([k, v]) => ({ label: A.REASON[k], v, text: `${v} (${(v / S.appeared * 100).toFixed(1)}%)` })))}</div></div>
+        <div class="filters" style="margin-top:14px">${sel('subjects', 'st', 'Show', [['pass', 'Passed'], ['fail', 'Failed']])}</div>
+        ${table('subjectStudents', [
+          { key: 'usn', label: 'USN', get: r => r.s.usn }, { key: 'name', label: 'Name', get: r => r.s.name }, { key: 'group', label: 'Group', get: r => r.s.group },
+          { key: 'cia', label: 'CIA', num: 1, get: r => r.m.cia }, { key: 'see', label: 'SEE', num: 1, get: r => r.m.see }, { key: 'total', label: 'Total', num: 1, get: r => r.m.total },
+          { key: 'gp', label: 'Grade pt', num: 1, get: r => r.m.gp }, { key: 'st', label: 'Status', html: r => statusPill(r.m), xv: r => A.REASON[r.m.status] },
+        ], rows, { noun: 'students', sheet: S.code, sort: 'total', dir: -1, onRow: r => openStudent(r.s) })}</div>`;
+    }
+    return h;
+  };
+
+  V.toppers = function () {
+    const f = U('toppers', { n: '10', group: '' });
+    const N = +f.n;
+    const ranked = R.students.filter(s => s.rank && (!f.group || s.group === f.group)).sort((a, b) => a.rank - b.rank).slice(0, N);
+    let h = `<h2>Toppers & ranks</h2><p class="sub">Ranks only include students who passed every subject; ties on SGPA are broken by % of marks.</p>
+    <div class="filters">${sel('toppers', 'n', 'Show top', ['5', '10', '20', '50'], false)}${sel('toppers', 'group', 'Group', groups())}</div>
+    ${table('toppers', studentCols(), ranked, { noun: 'students', sheet: 'Toppers', sort: 'rank', onRow: openStudent })}
+    <h3 style="margin-top:20px">Top 3 in each subject</h3>`;
+    const rows = [];
+    for (const S of Object.values(R.subjects).sort((a, b) => a.code.localeCompare(b.code))) {
+      const t = S.entries.filter(x => x.m.pass).sort((a, b) => b.m.total - a.m.total);
+      t.slice(0, 3).forEach((x, i) => rows.push({ code: S.code, pos: i + 1, s: x.st, m: x.m }));
+    }
+    h += table('subjectToppers', [
+      { key: 'code', label: 'Subject', get: r => r.code }, { key: 'sn', label: 'Subject name', get: r => subjName(r.code) }, { key: 'pos', label: 'Position', num: 1 },
+      { key: 'usn', label: 'USN', get: r => r.s.usn }, { key: 'name', label: 'Name', get: r => r.s.name },
+      { key: 'cia', label: 'CIA', num: 1, get: r => r.m.cia }, { key: 'see', label: 'SEE', num: 1, get: r => r.m.see }, { key: 'total', label: 'Total', num: 1, get: r => r.m.total },
+    ], rows, { noun: 'rows', sheet: 'Subject toppers', onRow: r => openStudent(r.s) });
+    return h;
+  };
+
+  V.groups = function () {
+    const mk = key => {
+      const m = {};
+      for (const s of R.students) { const k = s[key]; (m[k] = m[k] || []).push(s); }
+      return Object.entries(m).map(([k, ss]) => {
+        const p = ss.filter(s => s.pass), sg = p.map(s => s.sgpa).filter(v => v != null);
+        return { name: k, n: ss.length, passed: p.length, failed: ss.length - p.length, passPct: ss.length ? +(p.length / ss.length * 100).toFixed(1) : 0,
+          avg: sg.length ? +(sg.reduce((a, b) => a + b, 0) / sg.length).toFixed(2) : null, top: sg.length ? Math.max(...sg) : null,
+          aplus: ss.filter(s => s.grade === 'A+' || s.grade === 'O').length };
+      });
+    };
+    const cols = [{ key: 'name', label: 'Group' }, { key: 'n', label: 'Students', num: 1 }, { key: 'passed', label: 'Passed', num: 1 }, { key: 'failed', label: 'Failed', num: 1 },
+      { key: 'passPct', label: 'Pass %', num: 1, dec: 1 }, { key: 'avg', label: 'Avg SGPA', num: 1, dec: 2 }, { key: 'top', label: 'Top SGPA', num: 1, dec: 2 }, { key: 'aplus', label: 'O / A+', num: 1 }];
+    const G = mk('group'), M = mk('major');
+    return `<h2>Specialisation groups</h2><div class="note">Groups are worked out from the elective subjects each student took: subjects taken by almost everyone (≥ ${rules.commonPct}%) are treated as common, and the rest are grouped by the area digit in the code (1 Marketing, 2 Entrepreneurship, 3 Finance, 4 Operations, 5 Analytics, 6 HR). The area with more subjects is listed first (major). You can change any subject's area in <a href="#" data-view="master">Subject names & rules</a>.</div>
+    <div class="grid g2"><div class="card"><h3>Average SGPA by major</h3>${hbars(M.filter(x => x.avg != null).sort((a, b) => b.avg - a.avg).map(x => ({ label: x.name, v: x.avg, text: fmt(x.avg, 2), max: 10, tip: `${x.name}: avg SGPA ${x.avg}, ${x.n} students, pass ${x.passPct}%` })), { max: 10 })}</div>
+    <div class="card"><h3>Students by group</h3>${hbars(G.sort((a, b) => b.n - a.n).map(x => ({ label: x.name, v: x.n, go: 'students|group|' + x.name })))}</div></div>
+    <h3>By major (first area)</h3>${table('majors', cols, M, { noun: 'majors', sheet: 'Majors', sort: 'n', dir: -1, onRow: r => go('students', { group: '', q: '', res: '', major: r.name }) })}
+    <h3 style="margin-top:18px">By full group</h3>${table('groupsT', cols, G, { noun: 'groups', sheet: 'Groups', sort: 'n', dir: -1, onRow: r => go('students', { group: r.name, major: '' }) })}`;
+  };
+
+  V.ciasee = function () {
+    const subs = Object.values(R.subjects).filter(s => s.ciaPct != null && s.seePct != null).sort((a, b) => b.gap - a.gap);
+    const hiCiaFail = [];
+    for (const s of R.students) for (const m of s.marks) if (m.status === 'SEE' && m.cia != null && m.cia >= m.ciaMax * 0.6) hiCiaFail.push({ s, m });
+    return `<h2>CIA vs SEE</h2><p class="sub">Compares internal (CIA) and semester-end (SEE) performance as a percentage of each component's maximum. A large positive gap means students score much better internally than in the final exam.</p>
+    <div class="card">${pairbars(subs.map(s => ({ label: s.code, full: subjLabel(s.code), a: s.ciaPct, b: s.seePct })))}</div>
+    ${table('ciasee', [{ key: 'code', label: 'Code' }, { key: 'sn', label: 'Subject', get: s => subjName(s.code) }, { key: 'appeared', label: 'Students', num: 1 },
+      { key: 'ciaPct', label: 'Avg CIA %', num: 1, dec: 1 }, { key: 'seePct', label: 'Avg SEE %', num: 1, dec: 1 }, { key: 'gap', label: 'Gap (pts)', num: 1, dec: 1 }, { key: 'passPct', label: 'Pass %', num: 1, dec: 1 }],
+      subs, { noun: 'subjects', sheet: 'CIA vs SEE', sort: 'gap', dir: -1 })}
+    <h3 style="margin-top:20px">Good CIA (≥ 60%) but failed SEE</h3>
+    ${table('hiCia', [{ key: 'usn', label: 'USN', get: r => r.s.usn }, { key: 'name', label: 'Name', get: r => r.s.name }, { key: 'code', label: 'Subject', get: r => r.m.code },
+      { key: 'cia', label: 'CIA', num: 1, get: r => r.m.cia }, { key: 'see', label: 'SEE', num: 1, get: r => r.m.see }], hiCiaFail, { noun: 'entries', sheet: 'High CIA failed SEE', onRow: r => openStudent(r.s) })}`;
+  };
+
+  V.master = function () {
+    const inData = R ? Object.keys(R.subjects) : [];
+    const list = [...new Set(inData.concat(Object.keys(master)))].sort((a, b) => (inData.includes(b) - inData.includes(a)) || a.localeCompare(b));
+    const areas = Object.values(A.AREAS).concat(['Other']); const dis = canEdit() ? '' : 'disabled';
+    return `<h2>Subject names & rules</h2>
+    <div class="card"><h3>Pass rules</h3><p class="sub">From the handbook: at least 40% in CIA to be eligible for SEE, and at least 40% in SEE to pass. Grade point = total ÷ 10, rounded up to the next 0.5.</p>
+      <div class="filters">
+      <label>CIA max <input type="number" ${dis} class="inl n" data-rule="ciaMax" value="${rules.ciaMax}"></label>
+      <label>SEE max <input type="number" ${dis} class="inl n" data-rule="seeMax" value="${rules.seeMax}"></label>
+      <label>Min CIA % <input type="number" ${dis} class="inl n" data-rule="ciaMinPct" value="${rules.ciaMinPct}"></label>
+      <label>Min SEE % <input type="number" ${dis} class="inl n" data-rule="seeMinPct" value="${rules.seeMinPct}"></label>
+      <label>"Common subject" if taken by ≥ % <input type="number" ${dis} class="inl n" data-rule="commonPct" value="${rules.commonPct}"></label></div>
+      <h3 style="margin-top:16px">Research insight thresholds</h3><div class="filters">
+      <label>Slow learner below % marks <input type="number" ${dis} class="inl n" data-rule="slowPct" value="${rules.slowPct}"></label>
+      <label>Advanced learner from % marks <input type="number" ${dis} class="inl n" data-rule="advPct" value="${rules.advPct}"></label>
+      <label>Borderline SEE margin (marks) <input type="number" ${dis} class="inl n" data-rule="borderline" value="${rules.borderline}"></label></div></div>
+    <div class="card"><h3>Subjects</h3><p class="sub">Names are shared with every user of the system.${canEdit() ? '' : ' Only Admin and Exam cell users can change them.'} Codes from the 2026-28 handbook are pre-filled; this result sheet uses the older 23MBA codes, so type their names once (or import an Excel/CSV with columns <b>Code</b> and <b>Name</b>).</p>
+      <div class="filters">${canEdit() ? '<button class="btn small" id="btnImpMaster">Import names from Excel/CSV</button>' : ''}<button class="btn small" id="btnExpMaster">Export subject list</button>
+      <label><input type="checkbox" id="onlyData" ${ui.masterOnly !== false ? 'checked' : ''}> Only subjects in the loaded results</label>
+      <input type="file" id="fileMaster" accept=".xlsx,.xls,.csv" hidden></div>
+      <div class="tablewrap"><table><thead><tr><th>Code</th><th>Subject name</th><th>Area</th><th class="num">CIA max</th><th class="num">SEE max</th><th class="num">Students</th></tr></thead><tbody>
+      ${list.filter(c => ui.masterOnly === false || !R || inData.includes(c)).map(c => { const m = master[c] || {}; const S = R && R.subjects[c];
+        return `<tr><td>${esc(c)}</td><td><input ${dis} class="inl" data-m="${esc(c)}|name" value="${esc(m.name || '')}" placeholder="Subject name"></td>
+        <td><select ${dis} class="inl" data-m="${esc(c)}|area">${areas.map(a => `<option ${((m.area || A.areaOf(c)) === a) ? 'selected' : ''}>${esc(a)}</option>`).join('')}</select></td>
+        <td class="num"><input ${dis} type="number" class="inl n" data-m="${esc(c)}|ciaMax" value="${m.ciaMax || ''}" placeholder="${rules.ciaMax}"></td>
+        <td class="num"><input ${dis} type="number" class="inl n" data-m="${esc(c)}|seeMax" value="${m.seeMax || ''}" placeholder="${rules.seeMax}"></td>
+        <td class="num">${S ? S.appeared : '<span class="muted">–</span>'}</td></tr>`; }).join('')}
+      </tbody></table></div></div>`;
+  };
+  V.masterAfter = function () {
+    if ($('#btnImpMaster')) $('#btnImpMaster').onclick = () => $('#fileMaster').click();
+    $('#fileMaster').onchange = async e => {
+      const f = e.target.files[0]; if (!f) return;
+      const wb = XLSX.read(await f.arrayBuffer(), { type: 'array' });
+      let n = 0; const changed = {};
+      for (const sn of wb.SheetNames) {
+        const rows = XLSX.utils.sheet_to_json(wb.Sheets[sn], { header: 1, defval: '' });
+        for (const row of rows) {
+          const cells = row.map(v => String(v).trim());
+          const ci = cells.findIndex(v => /^\d{2}[A-Z]{2,5}\d{3}[A-Z]?$/i.test(v));
+          if (ci < 0) continue;
+          const name = cells.slice(ci + 1).find(v => v && /[A-Za-z]{3,}/.test(v) && !/^\d/.test(v));
+          if (name) { const c = cells[ci].toUpperCase(); master[c] = Object.assign(master[c] || {}, { name }); changed[c] = master[c]; n++; }
+        }
+      }
+      saveSubjects(changed).then(() => toast(`Imported ${n} subject names`)); reanalyze(); render();
+    };
+    $('#btnExpMaster').onclick = () => {
+      const codesAll = [...new Set((R ? Object.keys(R.subjects) : []).concat(Object.keys(master)))].sort();
+      const ws = XLSX.utils.json_to_sheet(codesAll.map(c => ({ Code: c, Name: (master[c] || {}).name || '', Area: (master[c] || {}).area || A.areaOf(c), 'CIA max': (master[c] || {}).ciaMax || '', 'SEE max': (master[c] || {}).seeMax || '' })));
+      const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'Subjects'); XLSX.writeFile(wb, 'Subject list.xlsx');
+    };
+    $('#onlyData').onchange = e => { ui.masterOnly = e.target.checked; render(); };
+  };
+
+  // ---------- student profile ----------
+  function openStudent(s) {
+    const box = $('#modalBox');
+    box.innerHTML = `<div class="head"><div><h2>${esc(s.name || '(no name)')}</h2><div class="muted">${esc(s.usn)} · S.No ${fmt(s.sno)} · ${esc(s.group)}</div></div>
+      <div><button class="btn small" data-print>Print</button> <button class="btn small" data-close>Close</button></div></div>
+      <div class="kv"><div><span>Result</span><b>${s.pass ? 'Pass' : `Fail – ${s.failCount} subject(s)`}</b></div><div><span>SGPA</span><b>${fmt(s.sgpa, 2)}</b></div>
+      <div><span>Grade</span><b>${esc(s.grade)}</b></div><div><span>% marks</span><b>${fmt(s.pct, 2)}%</b></div><div><span>Class</span><b style="font-size:13.5px">${esc(s.classDesc)}</b></div>
+      <div><span>Rank</span><b>${s.rank || '–'}</b></div><div><span>Credits</span><b>${fmt(s.credits)}</b></div></div>
+      <div class="tablewrap"><table><thead><tr><th>Code</th><th>Subject</th><th class="num">CIA</th><th class="num">SEE</th><th class="num">Total</th><th class="num">Grade pt</th><th class="num">Credits</th><th class="num">Credit pts</th><th>Status</th></tr></thead>
+      <tbody>${s.marks.map(m => `<tr><td>${esc(m.code)}</td><td>${esc(subjName(m.code))}</td><td class="num">${fmt(m.cia)}<span class="muted">/${m.ciaMax}</span></td><td class="num">${fmt(m.see)}<span class="muted">/${m.seeMax}</span></td>
+        <td class="num">${fmt(m.total)}</td><td class="num">${fmt(m.gp)}</td><td class="num">${fmt(m.cr)}</td><td class="num">${fmt(m.cp)}</td><td>${statusPill(m)} ${m.pass ? '' : `<span class="muted">${esc(A.REASON[m.status])}</span>`}</td></tr>`).join('')}</tbody></table></div>`;
+    $('#modal').classList.add('on');
+  }
+
+  // ---------- file handling ----------
+  async function handleFiles(files) {
+    if (!files.length || !canEdit()) return;
+    const prog = $('#prog'), bar = prog && prog.firstElementChild, txt = $('#progText');
+    const say = (t, p) => { if (txt) txt.textContent = t; if (prog) { prog.style.display = 'block'; bar.style.width = (p * 100).toFixed(0) + '%'; } };
+    const merged = { students: [], issues: [], meta: {}, files: [] };
+    try {
+      for (let fi = 0; fi < files.length; fi++) {
+        const f = files[fi];
+        const buf = await f.arrayBuffer();
+        let res, pages = null;
+        if (/\.pdf$/i.test(f.name) || f.type === 'application/pdf') {
+          const out = await P.pdfTokens(window.pdfjsLib, new Uint8Array(buf), (p, n) => say(`Reading ${f.name}: page ${p} of ${n}`, (fi + p / n) / files.length));
+          pages = out.pages;
+          if (!out.tokens.length) throw new Error(`${f.name} has no readable text (it may be a scanned image). Please use the original PDF or an Excel export.`);
+          res = P.parseBlocks(out.tokens);
+        } else {
+          say(`Reading ${f.name}…`, fi / files.length);
+          const wb = XLSX.read(buf, { type: 'array' });
+          res = { students: [], issues: [], meta: {}, layout: '' };
+          for (const sn of wb.SheetNames) {
+            const rows = XLSX.utils.sheet_to_json(wb.Sheets[sn], { header: 1, defval: '', raw: true });
+            const r = P.parseRows(rows, sn);
+            if (r.students.length) { res.students.push(...r.students); res.issues.push(...r.issues); res.meta = Object.assign({}, r.meta, res.meta); res.layout = (res.layout ? res.layout + ', ' : '') + `sheet "${sn}": ${({ block: 'result-sheet layout', wide: 'one row per student', long: 'one row per subject entry' })[r.layout] || r.layout}`; }
+          }
+        }
+        if (!res.students.length) throw new Error(`No student marks found in ${f.name}. Expected subject codes like 23MBA231 with CIA / SEE / Total.`);
+        res.students.forEach(s => s.file = f.name);
+        merged.students.push(...res.students); merged.issues.push(...res.issues);
+        for (const k in res.meta) if (res.meta[k] && !merged.meta[k]) merged.meta[k] = res.meta[k];
+        merged.files.push({ name: f.name, pages, layout: res.layout === 'block' ? 'result-sheet layout' : res.layout, students: res.students.length });
+      }
+      if (files.length > 1) { // renumber serials so merged files don't look like gaps
+        merged.students.forEach((s, i) => { s.origSno = s.sno; s.sno = i + 1; });
+      }
+      say(`Done: ${merged.students.length} students`, 1);
+      pending = merged; view = 'upload'; render();
+    } catch (e) {
+      console.error(e); say('', 0); alert('Could not read the file: ' + (e.message || e));
+    }
+  }
+
+  // ---------- full export ----------
+  function exportAll() {
+    if (!R) return alert('Upload a result file first.');
+    const wb = XLSX.utils.book_new();
+    const add = (name, rows) => XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rows.length ? rows : [{ Note: 'None' }]), name.slice(0, 31));
+    const S = R.students, pass = S.filter(s => s.pass);
+    const sg = pass.map(s => s.sgpa).filter(v => v != null);
+    const m = R.meta;
+    add('Summary', [
+      ['Institution', m.institution], ['Program', m.program], ['Semester', m.semester], ['Exam', m.examType], ['Exam year', m.examYear],
+      ['Students', S.length], ['Passed all subjects', pass.length], ['With failures', S.length - pass.length],
+      ['Pass %', +(pass.length / S.length * 100).toFixed(2)], ['Average SGPA (passed)', sg.length ? +(sg.reduce((a, b) => a + b, 0) / sg.length).toFixed(2) : ''],
+      ['Highest SGPA', sg.length ? Math.max(...sg) : ''], ['Subject entries', R.completeness.entries], ['Cross-check notes', R.issues.length],
+      ['Pass rule', `CIA ≥ ${rules.ciaMinPct}% and SEE ≥ ${rules.seeMinPct}%`],
+    ].map(([k, v]) => ({ Item: k, Value: v == null ? '' : v })));
+    const allCodes = codes();
+    add('Students', S.map(s => Object.assign({ Rank: s.rank || '', 'S.No': s.sno, USN: s.usn, Name: s.name, Group: s.group, Result: s.pass ? 'Pass' : 'Fail', 'Failed subjects': s.failCount,
+      SGPA: s.sgpa, Grade: s.grade, '% marks': s.pct, Class: s.classDesc }, Object.fromEntries(allCodes.map(c => { const x = s.marks.find(y => y.code === c); return [c, x ? x.total : '']; })))));
+    const marks = []; for (const s of S) for (const x of s.marks) marks.push({ 'S.No': s.sno, USN: s.usn, Name: s.name, 'Subject code': x.code, 'Subject name': subjName(x.code), CIA: x.cia, SEE: x.see, Total: x.total, 'Grade point': x.gp, Credits: x.cr, 'Credit points': x.cp, Status: A.REASON[x.status] });
+    add('All marks', marks);
+    add('Passed students', pass.sort((a, b) => a.rank - b.rank).map(s => ({ Rank: s.rank, USN: s.usn, Name: s.name, Group: s.group, SGPA: s.sgpa, Grade: s.grade, '% marks': s.pct, Class: s.classDesc })));
+    add('Failed students', S.filter(s => !s.pass).map(s => ({ USN: s.usn, Name: s.name, Group: s.group, 'No. failed': s.failCount, 'Failed subjects': s.failed.map(x => `${x.code} (CIA ${fmt(x.cia)}, SEE ${fmt(x.see)} – ${A.REASON[x.status]})`).join('; ') })));
+    const sup = []; for (const s of S) for (const x of s.failed) sup.push({ USN: s.usn, Name: s.name, 'Subject code': x.code, 'Subject name': subjName(x.code), CIA: x.cia, SEE: x.see, Total: x.total, Reason: A.REASON[x.status] });
+    add('Supplementary list', sup);
+    add('Subject analysis', Object.values(R.subjects).sort((a, b) => a.code.localeCompare(b.code)).map(x => Object.assign({ Code: x.code, Name: subjName(x.code), Area: x.area, Credits: x.credits, Students: x.appeared, Passed: x.passed, Failed: x.failed,
+      'Pass %': x.passPct, 'Avg CIA': x.avgCIA, 'Avg SEE': x.avgSEE, 'Avg total': x.avgTotal, 'Std dev': x.sd, Highest: x.max, Lowest: x.min, 'CIA %': x.ciaPct, 'SEE %': x.seePct, 'CIA-SEE gap': x.gap }, x.bands)));
+    const tops = []; for (const x of Object.values(R.subjects)) x.entries.filter(e => e.m.pass).sort((a, b) => b.m.total - a.m.total).slice(0, 3).forEach((e, i) => tops.push({ Subject: x.code, Name: subjName(x.code), Position: i + 1, USN: e.st.usn, Student: e.st.name, Total: e.m.total }));
+    add('Subject toppers', tops);
+    const g = {}; for (const s of S) { (g[s.group] = g[s.group] || []).push(s); }
+    add('Groups', Object.entries(g).map(([k, ss]) => { const p = ss.filter(s => s.pass), v = p.map(s => s.sgpa).filter(x => x != null); return { Group: k, Students: ss.length, Passed: p.length, Failed: ss.length - p.length, 'Pass %': +(p.length / ss.length * 100).toFixed(1), 'Avg SGPA': v.length ? +(v.reduce((a, b) => a + b, 0) / v.length).toFixed(2) : '' }; }));
+    const lv = { advanced: 'Advanced', average: 'Average', slow: 'Slow' };
+    add('Learner levels', S.map(s => ({ USN: s.usn, Name: s.name, Group: s.group, '% marks': s.pct, SGPA: s.sgpa, Failed: s.failCount, Level: lv[s.learner] })));
+    add('Subject statistics', Object.values(R.subjects).sort((a, b) => a.code.localeCompare(b.code)).map(x => { const X = I.subjects[x.code], t = X.stats; return { Code: x.code, Name: subjName(x.code), Health: X.health,
+      Students: x.appeared, 'Pass %': x.passPct, Mean: t.mean, Median: t.median, SD: t.sd, Skew: t.skew, Q1: t.q1, Q3: t.q3, Max: t.max, Min: t.min, 'Performance index': X.pi, 'CIA-SEE r': X.r, 'CIA-SEE gap': x.gap, Flags: X.flags.join('; ') }; }));
+    add('Borderline SEE', I.borderline.justFailed.map(b => ({ Type: 'Missed pass mark', USN: b.st.usn, Name: b.st.name, Subject: b.m.code, CIA: b.m.cia, SEE: b.m.see, 'Marks short / spare': b.short }))
+      .concat(I.borderline.justPassed.map(b => ({ Type: 'Scraped through', USN: b.st.usn, Name: b.st.name, Subject: b.m.code, CIA: b.m.cia, SEE: b.m.see, 'Marks short / spare': b.margin }))));
+    add('Early warning', I.atRisk.map(r => ({ USN: r.st.usn, Name: r.st.name, 'Weak CIA subjects': r.weak.length, Subjects: r.weak.map(m => `${m.code} (${m.cia}/${m.ciaMax})`).join(', '), Result: r.st.pass ? 'Pass' : 'Fail' })));
+    add('Data check', R.issues.map(i => ({ Type: i.type, USN: i.usn || '', Subject: i.code || '', Note: i.msg })));
+    XLSX.writeFile(wb, fileStem() + '.xlsx');
+  }
+
+  // ---------- events ----------
+  document.addEventListener('click', e => {
+    if (e.target.closest('[data-print]')) { window.print(); return; }
+    const sg = e.target.closest('[data-seg]');
+    if (sg) { const [v, k, val] = sg.dataset.seg.split('|'); U(v)[k] = val; render(); return; }
+    const t = e.target.closest('[data-view],[data-go],[data-sort],[data-row],[data-export],[data-close],[data-close-sub],[data-act]');
+    if (!t) { if (e.target.id === 'modal') $('#modal').classList.remove('on'); return; }
+    if (t.dataset.view) { e.preventDefault(); go(t.dataset.view); }
+    else if (t.dataset.go) {
+      const [v, k, val] = t.dataset.go.split('|');
+      if (k) { U(v); for (const key of Object.keys(ui[v])) if (key !== 'mode' && key !== 'n') ui[v][key] = ''; ui[v][k] = val; }
+      go(v);
+      if (v === 'subjects' && k === 'sel') setTimeout(() => { const d = $('#subDetail'); if (d) d.scrollIntoView({ behavior: 'smooth' }); }, 30);
+    }
+    else if (t.dataset.sort) {
+      const [id, key] = t.dataset.sort.split('|'); const tb = tables[id];
+      if (tb.sort === key) tb.dir = -tb.dir; else { tb.sort = key; tb.dir = tb.cols.find(c => c.key === key).num ? -1 : 1; }
+      $('#tw-' + id).innerHTML = tableBody(id);
+    }
+    else if (t.dataset.row) { const [id, i] = t.dataset.row.split('|'); const tb = tables[id]; if (tb.opts.onRow) tb.opts.onRow(tb.view[+i]); }
+    else if (t.dataset.export) exportTable(t.dataset.export);
+    else if (t.hasAttribute('data-close')) $('#modal').classList.remove('on');
+    else if (t.hasAttribute('data-close-sub')) { ui.subjects.sel = ''; render(); }
+    else if (t.dataset.act) doAction(t.dataset.act);
+  });
+  let searchTimer = null;
+  document.addEventListener('input', e => {
+    const t = e.target;
+    if (t.dataset.f && t.type === 'search') {
+      const [v, k] = t.dataset.f.split('|'); ui[v][k] = t.value;
+      clearTimeout(searchTimer);
+      searchTimer = setTimeout(() => { render(); const el = document.querySelector(`[data-f="${v}|${k}"]`); if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); } }, 200);
+    }
+  });
+  document.addEventListener('change', e => {
+    const t = e.target;
+    if (t.dataset.f && t.tagName === 'SELECT') { const [v, k] = t.dataset.f.split('|'); ui[v][k] = t.value; render(); }
+    else if (t.dataset.m) {
+      if (!canEdit()) return;
+      const [c, k] = t.dataset.m.split('|'); master[c] = master[c] || {};
+      const val = k === 'ciaMax' || k === 'seeMax' ? (t.value ? +t.value : undefined) : t.value.trim();
+      if (val === undefined || val === '') delete master[c][k]; else master[c][k] = val;
+      saveSubjects({ [c]: master[c] }).then(() => toast('Saved ' + c)); reanalyze(); renderNav();
+    }
+    else if (t.dataset.rule) {
+      if (!canEdit()) return;
+      rules[t.dataset.rule] = +t.value;
+      api('PUT', '/api/rules', rules).then(() => toast('Pass rules saved')).catch(showErr); reanalyze(); renderNav();
+    }
+    else if (t.dataset.cmp) {
+      const ids = [...document.querySelectorAll('[data-cmp]')].filter(x => x.checked).map(x => +x.dataset.cmp);
+      U('compare').ids = ids.join(','); render();
+    }
+    else if (t.dataset.urole) { api('PATCH', '/api/users/' + t.dataset.urole, { role: t.value }).then(() => { toast('Role changed'); render(); }).catch(e => { showErr(e); render(); }); }
+  });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') $('#modal').classList.remove('on'); });
+  const tip = $('#tip');
+  document.addEventListener('mousemove', e => {
+    const t = e.target.closest && e.target.closest('[data-tip]');
+    if (!t) { tip.style.display = 'none'; return; }
+    tip.textContent = t.dataset.tip; tip.style.display = 'block';
+    const x = Math.min(e.clientX + 14, window.innerWidth - tip.offsetWidth - 8), y = e.clientY + 16;
+    tip.style.left = x + 'px'; tip.style.top = (y + tip.offsetHeight > window.innerHeight ? e.clientY - tip.offsetHeight - 10 : y) + 'px';
+  });
+  $('#btnUpload').onclick = () => { go('upload'); $('#file').click(); };
+  $('#file').onchange = e => { handleFiles([...e.target.files]); e.target.value = ''; };
+  $('#btnExport').onclick = exportAll;
+  $('#btnPrint').onclick = () => window.print();
+  $('#btnUser').onclick = openAccount;
+  $('#resultPick').onchange = e => { if (e.target.value) openResult(+e.target.value).catch(showErr); };
+
+  boot();
+  window.RAApp = { handleFiles, get R() { return R; } };
+})();
