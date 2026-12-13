@@ -236,6 +236,45 @@ details summary{cursor:pointer;color:var(--blue-2);font-size:13px;margin-bottom:
   th{position:static;background:#eee;color:#222}.card{break-inside:avoid;box-shadow:none;backdrop-filter:none}
   .tile::after{display:none}
 }
+
+/* official report: a paper page, light on both themes */
+.paper{background:#fff;color:#14181f;border-radius:6px;padding:44px 52px;max-width:1050px;margin:0 auto 20px;box-shadow:0 20px 60px rgba(0,0,0,.35);font-size:13px;line-height:1.45}
+.paper .ph{text-align:center;border-bottom:2px solid #14181f;padding-bottom:14px;margin-bottom:6px}
+.paper .inst{font-size:20px;font-weight:700;letter-spacing:.6px;text-transform:uppercase}
+.paper .rt-title{font-size:16px;font-weight:700;margin-top:6px;text-decoration:underline;text-underline-offset:4px}
+.paper .rt-meta{color:#3c4452;margin-top:3px}
+.paper h4{font-size:13.5px;margin:20px 0 7px;text-transform:uppercase;letter-spacing:.4px}
+.paper table.rt{border-collapse:collapse;width:100%;font-size:12.5px}
+.paper .rt th,.paper .rt td{border:1px solid #9aa3b2;padding:5px 8px;color:#14181f;white-space:normal;position:static;background:none;text-transform:none;letter-spacing:0;font-size:12.5px;cursor:default}
+.paper .rt th{background:#eef1f6;font-weight:700}
+.paper .rt tbody tr:hover{background:none}
+.paper .obs{margin:0;padding-left:20px}.paper .obs li{margin:3px 0}
+.paper .remarks{min-height:80px;border:1px dashed #9aa3b2;border-radius:4px;padding:8px 10px;outline:none}
+.paper .remarks:empty::before{content:"Click here to type remarks / action taken…";color:#8a93a3}
+.paper .sigs{display:grid;grid-template-columns:repeat(5,1fr);gap:18px;margin-top:70px;text-align:center;font-weight:600;font-size:12px}
+.paper .sigs span{display:block;border-top:1px solid #14181f;margin-bottom:6px}
+@media print{.paper{box-shadow:none;padding:0;max-width:none;border-radius:0}.paper .remarks:empty::before{content:""}.paper .remarks{border:1px solid #9aa3b2}.paper h4{break-after:avoid}.paper table{break-inside:auto}.paper tr{break-inside:avoid}}
+/* light theme */
+html[data-theme=light]{color-scheme:light}
+html[data-theme=light] :root, html[data-theme=light]{--bg:#f3f6fb;--bg-2:#eef3fb;--surface:rgba(255,255,255,.92);--surface-solid:#fff;--surface-2:rgba(20,40,80,.04);--surface-3:rgba(20,40,80,.08);
+  --border:rgba(20,40,80,.10);--border-strong:rgba(20,40,80,.18);--text:#141b29;--text-2:#4a5568;--text-3:#7a8597;--accent:#2563eb;--accent-soft:rgba(37,99,235,.10);
+  --good-ink:#0a7d1d;--warn-ink:#8a5a00;--bad-ink:#c02829;--blue-2:#1f6feb;--blue-3:#1d4ed8}
+html[data-theme=light] body{background:radial-gradient(1100px 520px at 72% -10%, rgba(37,99,235,.10), transparent 60%),linear-gradient(180deg,var(--bg-2),var(--bg) 40%);color:var(--text)}
+html[data-theme=light] header.top{background:rgba(255,255,255,.85)}
+html[data-theme=light] nav.side{background:rgba(255,255,255,.55)}
+html[data-theme=light] nav.side a.on{color:#0b1b3a;background:linear-gradient(90deg,rgba(37,99,235,.14),rgba(37,99,235,.03))}
+html[data-theme=light] .card{box-shadow:0 1px 2px rgba(20,40,80,.06),0 10px 30px rgba(20,40,80,.06)}
+html[data-theme=light] .tablewrap{background:#fff}
+html[data-theme=light] th{background:#f1f4f9}
+html[data-theme=light] tbody tr:hover{background:rgba(37,99,235,.05)}
+html[data-theme=light] .modal .box,html[data-theme=light] #toast,html[data-theme=light] #tip{background:#fff;color:var(--text)}
+html[data-theme=light] .seg button.on{color:#0b1b3a}
+html[data-theme=light] .cap .bubble{color:#0b1b3a;background:rgba(255,255,255,.75);border-color:rgba(20,40,80,.12)}
+html[data-theme=light] .cap.c3 .body{background:linear-gradient(180deg,#9fb0c8,rgba(160,175,200,.15))}
+html[data-theme=light] .pseg.avg{background:linear-gradient(90deg,rgba(120,135,160,.12),#9fb0c8)}
+html[data-theme=light] .ring circle:first-child{stroke:rgba(20,40,80,.07)}
+html[data-theme=light] .authbox input,html[data-theme=light] .pwform input{background:#fff}
+@media print{#btnTheme{display:none}}
 </style>
 </head>
 <body class="locked">
@@ -245,6 +284,7 @@ details summary{cursor:pointer;color:var(--blue-2);font-size:13px;margin-bottom:
   <select id="resultPick" class="pick" aria-label="Result set"></select>
   <div class="meta" id="meta"></div>
   <button class="btn" id="btnUpload" hidden>Upload</button>
+  <button class="btn" id="btnTheme" type="button">☀ Light</button>
   <button class="btn" id="btnPrint">Print</button>
   <button class="btn primary" id="btnExport">Export (Excel)</button>
   <button class="btn user" id="btnUser" title="My account"></button>

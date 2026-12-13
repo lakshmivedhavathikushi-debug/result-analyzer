@@ -119,7 +119,7 @@
       const num = v => (v === '' || v == null || isNaN(+v) || +v <= 0 || +v > 1000 ? undefined : +v);
       for (const [code, v] of Object.entries(body || {}).slice(0, 2000)) {
         if (!/^\d{2}[A-Z]{2,5}\d{3}[A-Z]?$/.test(code)) continue;
-        subs[code] = { name: cleanText(v && v.name, 200) || undefined, area: cleanText(v && v.area, 60) || undefined, ciaMax: num(v && v.ciaMax), seeMax: num(v && v.seeMax) };
+        subs[code] = { name: cleanText(v && v.name, 200) || undefined, area: cleanText(v && v.area, 60) || undefined, ciaMax: num(v && v.ciaMax), seeMax: num(v && v.seeMax), faculty: cleanText(v && v.faculty, 120) || undefined };
       }
       await set('subjects', JSON.parse(JSON.stringify(subs)));
       return { ok: true };
@@ -127,7 +127,7 @@
     ['GET', '/api/rules', () => get('rules', {})],
     ['PUT', '/api/rules', async (p, body) => {
       const out = {};
-      for (const k of ['ciaMax', 'seeMax', 'ciaMinPct', 'seeMinPct', 'commonPct', 'slowPct', 'advPct', 'borderline']) if (body[k] != null && !isNaN(+body[k]) && +body[k] >= 0 && +body[k] <= 1000) out[k] = +body[k];
+      for (const k of ['ciaMax', 'seeMax', 'ciaMinPct', 'seeMinPct', 'commonPct', 'slowPct', 'advPct', 'borderline', 'attTarget', 'attL1', 'attL2', 'attL3', 'attCiaW', 'attGoal']) if (body[k] != null && !isNaN(+body[k]) && +body[k] >= 0 && +body[k] <= 1000) out[k] = +body[k];
       await set('rules', out);
       return out;
     }],

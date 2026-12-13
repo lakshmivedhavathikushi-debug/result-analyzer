@@ -41,12 +41,13 @@ db.exec(`
     id INTEGER PRIMARY KEY, title TEXT NOT NULL, batch TEXT, program TEXT, semester TEXT, exam_year TEXT,
     students INTEGER, files TEXT, data TEXT NOT NULL,
     uploaded_by INTEGER REFERENCES users(id) ON DELETE SET NULL, uploaded_at TEXT NOT NULL DEFAULT (datetime('now')));
-  CREATE TABLE IF NOT EXISTS subjects (code TEXT PRIMARY KEY, name TEXT, area TEXT, cia_max REAL, see_max REAL);
+  CREATE TABLE IF NOT EXISTS subjects (code TEXT PRIMARY KEY, name TEXT, area TEXT, cia_max REAL, see_max REAL, faculty TEXT);
   CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS audit (
     id INTEGER PRIMARY KEY, at TEXT NOT NULL DEFAULT (datetime('now')), user_id INTEGER, username TEXT,
     action TEXT NOT NULL, detail TEXT, ip TEXT);
 `);
+if (!db.prepare('PRAGMA table_info(subjects)').all().some(c => c.name === 'faculty')) db.exec('ALTER TABLE subjects ADD COLUMN faculty TEXT');
 
 // ---------- helpers ----------
 const sha256 = s => crypto.createHash('sha256').update(s).digest('hex');
@@ -277,20 +278,20 @@ route('DELETE', '/api/results/:id', {}, (req, res, body, p) => {
 route('GET', '/api/subjects', {}, req => {
   need(req);
   const out = {};
-  for (const s of db.prepare('SELECT * FROM subjects').all()) out[s.code] = { name: s.name || undefined, area: s.area || undefined, ciaMax: s.cia_max || undefined, seeMax: s.see_max || undefined };
+  for (const s of db.prepare('SELECT * FROM subjects').all()) out[s.code] = { name: s.name || undefined, area: s.area || undefined, ciaMax: s.cia_max || undefined, seeMax: s.see_max || undefined, faculty: s.faculty || undefined };
   return out;
 });
 route('PUT', '/api/subjects', {}, (req, res, body) => {
   need(req, EDITORS);
   const entries = Object.entries(body || {}).slice(0, 2000);
-  const up = db.prepare(`INSERT INTO subjects (code, name, area, cia_max, see_max) VALUES (?,?,?,?,?)
-    ON CONFLICT(code) DO UPDATE SET name = excluded.name, area = excluded.area, cia_max = excluded.cia_max, see_max = excluded.see_max`);
+  const up = db.prepare(`INSERT INTO subjects (code, name, area, cia_max, see_max, faculty) VALUES (?,?,?,?,?,?)
+    ON CONFLICT(code) DO UPDATE SET name = excluded.name, area = excluded.area, cia_max = excluded.cia_max, see_max = excluded.see_max, faculty = excluded.faculty`);
   const num = v => (v === '' || v == null || isNaN(+v) || +v <= 0 || +v > 1000 ? null : +v);
   db.exec('BEGIN');
   try {
     for (const [code, v] of entries) {
       if (!/^\d{2}[A-Z]{2,5}\d{3}[A-Z]?$/.test(code)) continue;
-      up.run(code, cleanText(v && v.name, 200) || null, cleanText(v && v.area, 60) || null, num(v && v.ciaMax), num(v && v.seeMax));
+      up.run(code, cleanText(v && v.name, 200) || null, cleanText(v && v.area, 60) || null, num(v && v.ciaMax), num(v && v.seeMax), cleanText(v && v.faculty, 120) || null);
     }
     db.exec('COMMIT');
   } catch (e) { db.exec('ROLLBACK'); throw e; }
@@ -305,7 +306,7 @@ route('GET', '/api/rules', {}, req => {
 route('PUT', '/api/rules', {}, (req, res, body) => {
   need(req, EDITORS);
   const out = {};
-  for (const k of ['ciaMax', 'seeMax', 'ciaMinPct', 'seeMinPct', 'commonPct', 'slowPct', 'advPct', 'borderline']) if (body[k] != null && !isNaN(+body[k]) && +body[k] >= 0 && +body[k] <= 1000) out[k] = +body[k];
+  for (const k of ['ciaMax', 'seeMax', 'ciaMinPct', 'seeMinPct', 'commonPct', 'slowPct', 'advPct', 'borderline', 'attTarget', 'attL1', 'attL2', 'attL3', 'attCiaW', 'attGoal']) if (body[k] != null && !isNaN(+body[k]) && +body[k] >= 0 && +body[k] <= 1000) out[k] = +body[k];
   db.prepare("INSERT INTO settings (key, value) VALUES ('rules', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(JSON.stringify(out));
   audit(req, 'rules-updated', JSON.stringify(out));
   return out;

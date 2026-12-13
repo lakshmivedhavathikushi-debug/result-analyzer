@@ -1,6 +1,7 @@
 /* Result Analyzer - rules + analysis. Shared by browser and Node tests. */
 (function (root) {
-  const DEFAULT_RULES = { ciaMax: 50, seeMax: 50, ciaMinPct: 40, seeMinPct: 40, commonPct: 90, slowPct: 50, advPct: 75, borderline: 3 };
+  const DEFAULT_RULES = { ciaMax: 50, seeMax: 50, ciaMinPct: 40, seeMinPct: 40, commonPct: 90, slowPct: 50, advPct: 75, borderline: 3,
+    attTarget: 60, attL1: 50, attL2: 60, attL3: 70, attCiaW: 30, attGoal: 2 };
   const AREAS = { '1': 'Marketing', '2': 'Entrepreneurship / Core', '3': 'Finance', '4': 'Operations & SCM',
                   '5': 'AI & Business Analytics', '6': 'Human Resource', '7': 'Skill Enhancement', '8': 'Immersion / Electives' };
   const REASON = { PASS: 'Pass', SEE: 'Failed in SEE', NSAR: 'CIA below minimum (not eligible)', AB: 'Absent for SEE', NE: 'Malpractice (NE)', NODATA: 'No marks', SHEET: 'Marked fail on sheet' };
@@ -232,6 +233,60 @@
   }
 
   // Compare several analysed result sets; students matched by USN across sets give CGPA
+  // Course outcome attainment (direct method, course level).
+  // Level from the share of students reaching attTarget% of the maximum: >= attL3 -> 3, >= attL2 -> 2, >= attL1 -> 1, else 0.
+  // Direct attainment = CIA level x attCiaW% + SEE level x (100 - attCiaW)%. Absent / not eligible count as not reaching the target.
+  function attainment(R) {
+    const r = R.rules, lv = p => p == null ? null : p >= r.attL3 ? 3 : p >= r.attL2 ? 2 : p >= r.attL1 ? 1 : 0, out = {};
+    for (const S of Object.values(R.subjects)) {
+      const cia = S.entries.filter(e => e.m.cia != null);
+      const see = S.entries.filter(e => e.m.status !== 'NODATA' && e.m.status !== 'NE');
+      const ciaPct = cia.length ? r2(cia.filter(e => e.m.cia >= e.m.ciaMax * r.attTarget / 100 - 1e-9).length / cia.length * 100) : null;
+      const seePct = see.length ? r2(see.filter(e => e.m.see != null && e.m.see >= e.m.seeMax * r.attTarget / 100 - 1e-9).length / see.length * 100) : null;
+      const ciaLv = lv(ciaPct), seeLv = lv(seePct);
+      const direct = ciaLv == null || seeLv == null ? null : r2((ciaLv * r.attCiaW + seeLv * (100 - r.attCiaW)) / 100);
+      out[S.code] = { code: S.code, n: S.entries.length, ciaPct, seePct, ciaLv, seeLv, direct, met: direct != null && direct >= r.attGoal };
+    }
+    return out;
+  }
+  // Grace-mark / moderation simulator. Only SEE failures can be moderated (not CIA-ineligible, absent or malpractice).
+  // perSubject: most grace marks in one subject; total: most grace marks for one student in all.
+  function moderation(R, perSubject, total) {
+    const r = R.rules, cleared = [], partial = [], bySubject = {};
+    for (const s of R.students) {
+      if (s.pass) continue;
+      const items = s.failed.map(m => ({ m, short: m.status === 'SEE' ? Math.max(1, Math.ceil(m.seeMax * r.seeMinPct / 100 - m.see - 1e-9)) : null }));
+      const fixable = items.filter(x => x.short != null && x.short <= perSubject);
+      const sum = fixable.reduce((a, x) => a + x.short, 0);
+      if (fixable.length === items.length && sum <= total) {
+        cleared.push({ st: s, grace: sum, items });
+        for (const x of items) bySubject[x.m.code] = (bySubject[x.m.code] || 0) + 1;
+      } else if (fixable.length) partial.push({ st: s, items: fixable, left: items.length - fixable.length, reason: fixable.length < items.length ? 'Other failures cannot be moderated' : `Needs ${sum} marks in all (over the ${total}-mark limit)` });
+    }
+    const n = R.students.length, passed = R.students.filter(s => s.pass).length;
+    const subjects = Object.values(R.subjects).map(S => ({ code: S.code, appeared: S.appeared, before: S.passPct, gain: bySubject[S.code] || 0,
+      after: r2((S.passed + (bySubject[S.code] || 0)) / S.appeared * 100) })).filter(x => x.before < 100);
+    return { cleared, partial, subjects, before: r2(passed / n * 100), after: r2((passed + cleared.length) / n * 100), graceUsed: cleared.reduce((a, c) => a + c.grace, 0) };
+  }
+  // Re-appear (supplementary) planning: who sits which paper, and which papers share students (must not be on the same day).
+  function reappear(R) {
+    const subj = {}, pair = {};
+    for (const s of R.students) {
+      if (s.pass) continue;
+      const codes = s.failed.map(m => m.code).sort();
+      for (const m of s.failed) {
+        const x = subj[m.code] = subj[m.code] || { code: m.code, total: 0, SEE: 0, AB: 0, NSAR: 0, NE: 0, OTHER: 0, students: [] };
+        x.total++; x[['SEE', 'AB', 'NSAR', 'NE'].includes(m.status) ? m.status : 'OTHER']++; x.students.push({ st: s, m });
+      }
+      for (let i = 0; i < codes.length; i++) for (let j = i + 1; j < codes.length; j++) { const k = codes[i] + '|' + codes[j]; pair[k] = (pair[k] || 0) + 1; }
+    }
+    const clashes = Object.entries(pair).map(([k, n]) => { const [a, b] = k.split('|'); return { a, b, n }; }).sort((x, y) => y.n - x.n);
+    // greedy day plan: papers that share a student go on different days
+    const order = Object.values(subj).sort((a, b) => b.total - a.total), day = {};
+    for (const x of order) { let d = 1; while (clashes.some(c => (c.a === x.code && day[c.b] === d) || (c.b === x.code && day[c.a] === d))) d++; day[x.code] = d; }
+    return { subjects: order.map(x => Object.assign(x, { day: day[x.code] })), clashes, days: Math.max(0, ...Object.values(day)),
+      byCount: [1, 2, 3].map(k => R.students.filter(s => !s.pass && (k === 3 ? s.failCount >= 3 : s.failCount === k)).length) };
+  }
   function compare(list) {   // list: [{ title, R }]
     const sets = list.map(({ title, R }) => {
       const n = R.students.length, p = R.students.filter(s => s.pass);
@@ -259,6 +314,6 @@
     return { sets, students };
   }
 
-  root.RAAnalysis = { insights, compare, stats, pearson, analyze, DEFAULT_RULES, AREAS, REASON, BANDS, sgpaGrade, pctClass, gpFromTotal, areaOf };
+  root.RAAnalysis = { attainment, moderation, reappear, insights, compare, stats, pearson, analyze, DEFAULT_RULES, AREAS, REASON, BANDS, sgpaGrade, pctClass, gpFromTotal, areaOf };
   if (typeof module !== 'undefined') module.exports = root.RAAnalysis;
 })(typeof window !== 'undefined' ? window : globalThis);
