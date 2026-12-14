@@ -47,7 +47,7 @@
 
     for (const s of dataset.students) {
       const st = { sno: s.sno, usn: s.usn || '', name: s.name || '', marks: [], sheetSgpa: s.sgpa, sheetGrade: s.grade, totalCP: s.totalCP, file: s.file || '',
-        section: s.section || '', seat: s.seat || '', gender: s.gender || '', ug: s.ug || '' };
+        section: s.section || '', seat: s.seat || '', gender: s.gender || '', ug: s.ug || '', specMajor: s.major || '', specMinor: s.minor || '', batches: s.batches || null };
       if (!s.usn) issues.push({ type: 'error', kind: 'usn', field: 'usn', usn: '', msg: `S.No ${s.sno}: USN not found` });
       if (!s.name) issues.push({ type: 'warn', kind: 'name', field: 'name', usn: s.usn, msg: `Name not found` });
       for (const code of s.order) {
@@ -185,7 +185,7 @@
       const miss = students.filter(s => !s[k]);
       if (!miss.length || !students.length) continue;
       issues.push({ type: 'warn', kind: 'profile', field: k, msg: miss.length === students.length
-        ? `${PROF[k]} is not in the uploaded file for any student. Sheets that group students by it will show “Not given”.`
+        ? `${PROF[k]} is not in the uploaded file for any student. Those cells are left blank in the analysis workbook.`
         : `${PROF[k]} is missing for ${miss.length} of ${students.length} students: ${miss.slice(0, 12).map(s => s.usn).join(', ')}${miss.length > 12 ? ` and ${miss.length - 12} more` : ''}.` });
     }
     for (const x of missing) issues.push(Object.assign({ type: 'error', kind: 'missing' }, x));

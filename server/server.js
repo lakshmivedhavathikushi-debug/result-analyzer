@@ -48,6 +48,7 @@ db.exec(`
     action TEXT NOT NULL, detail TEXT, ip TEXT);
 `);
 if (!db.prepare('PRAGMA table_info(subjects)').all().some(c => c.name === 'faculty')) db.exec('ALTER TABLE subjects ADD COLUMN faculty TEXT');
+if (!db.prepare('PRAGMA table_info(subjects)').all().some(c => c.name === 'group_by')) db.exec('ALTER TABLE subjects ADD COLUMN group_by TEXT');   // which section a subject uses: auto | class | batch | all
 
 // ---------- helpers ----------
 const sha256 = s => crypto.createHash('sha256').update(s).digest('hex');
@@ -266,6 +267,27 @@ route('PATCH', '/api/results/:id', {}, (req, res, body, p) => {
   audit(req, 'result-renamed', `#${r.id} "${r.title}" → "${title}"`);
   return { ok: true };
 });
+// fill missing student details (section, seat type, gender, UG course) in a saved result set
+route('POST', '/api/results/:id/details', {}, (req, res, body, p) => {
+  need(req, EDITORS);
+  const r = db.prepare('SELECT id, title, data FROM results WHERE id = ?').get(+p.id); if (!r) throw new HttpError(404, 'Result set not found.');
+  const d = JSON.parse(r.data);
+  const keys = ['section', 'seat', 'gender', 'ug', 'major', 'minor'], det = body && typeof body.details === 'object' && body.details ? body.details : {};
+  let n = 0;
+  for (const s of d.students) {
+    const x = det[s.usn]; if (!x || typeof x !== 'object') continue;
+    for (const k of keys) { const v = cleanText(x[k], 120); if (v && !s[k]) { s[k] = v; n++; } }   // only fills blanks, never overwrites
+    if (x.batches && typeof x.batches === 'object') for (const [a, v] of Object.entries(x.batches).slice(0, 20)) {   // specialisation batch per area, e.g. Finance -> A
+      const area = cleanText(a, 60), b = cleanText(v, 20); if (!area || !b) continue;
+      s.batches = s.batches || {}; if (!s.batches[area]) { s.batches[area] = b; n++; }
+    }
+  }
+  const src = (Array.isArray(body.files) ? body.files : []).map(f => cleanText(f, 200)).filter(Boolean);
+  if (n) d.detailFiles = (d.detailFiles || []).concat(src.map(name => ({ name, filled: n })));
+  if (n) db.prepare('UPDATE results SET data = ? WHERE id = ?').run(JSON.stringify(d), r.id);
+  audit(req, 'details-filled', `#${r.id} ${r.title}: ${n} value(s) from ${src.join(', ') || 'upload'}`);
+  return { filled: n };
+});
 route('DELETE', '/api/results/:id', {}, (req, res, body, p) => {
   need(req, EDITORS);
   const r = db.prepare('SELECT id, title FROM results WHERE id = ?').get(+p.id); if (!r) throw new HttpError(404, 'Result set not found.');
@@ -278,20 +300,21 @@ route('DELETE', '/api/results/:id', {}, (req, res, body, p) => {
 route('GET', '/api/subjects', {}, req => {
   need(req);
   const out = {};
-  for (const s of db.prepare('SELECT * FROM subjects').all()) out[s.code] = { name: s.name || undefined, area: s.area || undefined, ciaMax: s.cia_max || undefined, seeMax: s.see_max || undefined, faculty: s.faculty || undefined };
+  for (const s of db.prepare('SELECT * FROM subjects').all()) out[s.code] = { name: s.name || undefined, area: s.area || undefined, ciaMax: s.cia_max || undefined, seeMax: s.see_max || undefined, faculty: s.faculty || undefined, groupBy: s.group_by || undefined };
   return out;
 });
 route('PUT', '/api/subjects', {}, (req, res, body) => {
   need(req, EDITORS);
   const entries = Object.entries(body || {}).slice(0, 2000);
-  const up = db.prepare(`INSERT INTO subjects (code, name, area, cia_max, see_max, faculty) VALUES (?,?,?,?,?,?)
-    ON CONFLICT(code) DO UPDATE SET name = excluded.name, area = excluded.area, cia_max = excluded.cia_max, see_max = excluded.see_max, faculty = excluded.faculty`);
+  const up = db.prepare(`INSERT INTO subjects (code, name, area, cia_max, see_max, faculty, group_by) VALUES (?,?,?,?,?,?,?)
+    ON CONFLICT(code) DO UPDATE SET name = excluded.name, area = excluded.area, cia_max = excluded.cia_max, see_max = excluded.see_max, faculty = excluded.faculty, group_by = excluded.group_by`);
+  const grp = v => (['class', 'batch', 'all'].includes(v) ? v : null);
   const num = v => (v === '' || v == null || isNaN(+v) || +v <= 0 || +v > 1000 ? null : +v);
   db.exec('BEGIN');
   try {
     for (const [code, v] of entries) {
       if (!/^\d{2}[A-Z]{2,5}\d{3}[A-Z]?$/.test(code)) continue;
-      up.run(code, cleanText(v && v.name, 200) || null, cleanText(v && v.area, 60) || null, num(v && v.ciaMax), num(v && v.seeMax), cleanText(v && v.faculty, 120) || null);
+      up.run(code, cleanText(v && v.name, 200) || null, cleanText(v && v.area, 60) || null, num(v && v.ciaMax), num(v && v.seeMax), cleanText(v && v.faculty, 400) || null, grp(v && v.groupBy));
     }
     db.exec('COMMIT');
   } catch (e) { db.exec('ROLLBACK'); throw e; }

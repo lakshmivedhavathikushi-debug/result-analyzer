@@ -106,6 +106,24 @@
       await set('results', list);
       return { ok: true };
     }],
+    ['POST', '/api/results/:id/details', async (p, body) => {
+      const { r } = await findResult(+p.id);
+      const d = await get('result:' + r.id, null); if (!d) throw new HttpError(404, 'Result set not found.');
+      const keys = ['section', 'seat', 'gender', 'ug', 'major', 'minor'], det = body && typeof body.details === 'object' && body.details ? body.details : {};
+      let n = 0;
+      for (const s of d.students) {
+        const x = det[s.usn]; if (!x || typeof x !== 'object') continue;
+        for (const k of keys) { const v = cleanText(x[k], 120); if (v && !s[k]) { s[k] = v; n++; } }   // only fills blanks, never overwrites
+        if (x.batches && typeof x.batches === 'object') for (const [a, v] of Object.entries(x.batches).slice(0, 20)) {   // specialisation batch per area, e.g. Finance -> A
+          const area = cleanText(a, 60), b = cleanText(v, 20); if (!area || !b) continue;
+          s.batches = s.batches || {}; if (!s.batches[area]) { s.batches[area] = b; n++; }
+        }
+      }
+      const src = (Array.isArray(body.files) ? body.files : []).map(f => cleanText(f, 200)).filter(Boolean);
+      if (n) d.detailFiles = (d.detailFiles || []).concat(src.map(name => ({ name, filled: n })));
+      if (n) await set('result:' + r.id, d);
+      return { filled: n };
+    }],
     ['DELETE', '/api/results/:id', async p => {
       const { list, r } = await findResult(+p.id);
       await set('results', list.filter(x => x !== r));
@@ -119,7 +137,7 @@
       const num = v => (v === '' || v == null || isNaN(+v) || +v <= 0 || +v > 1000 ? undefined : +v);
       for (const [code, v] of Object.entries(body || {}).slice(0, 2000)) {
         if (!/^\d{2}[A-Z]{2,5}\d{3}[A-Z]?$/.test(code)) continue;
-        subs[code] = { name: cleanText(v && v.name, 200) || undefined, area: cleanText(v && v.area, 60) || undefined, ciaMax: num(v && v.ciaMax), seeMax: num(v && v.seeMax), faculty: cleanText(v && v.faculty, 120) || undefined };
+        subs[code] = { name: cleanText(v && v.name, 200) || undefined, area: cleanText(v && v.area, 60) || undefined, ciaMax: num(v && v.ciaMax), seeMax: num(v && v.seeMax), faculty: cleanText(v && v.faculty, 400) || undefined, groupBy: ['class', 'batch', 'all'].includes(v && v.groupBy) ? v.groupBy : undefined };
       }
       await set('subjects', JSON.parse(JSON.stringify(subs)));
       return { ok: true };

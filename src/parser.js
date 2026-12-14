@@ -180,6 +180,8 @@
     section: /^(sec|section|div|division|class\s*section)\.?$/i,
     seat: /^(seat\s*type|seat\s*category|quota|admission\s*(type|quota|category|through|mode)|admitted\s*through|mode\s*of\s*admission)$/i,
     gender: /^(gender|sex)$/i,
+    major: /^major(\s*spec\w*)?$/i,
+    minor: /^minor(\s*spec\w*)?$/i,
     ug: /^(ug|ug\s*(degree|course|programme|program)|.*equivalent\s*course.*|graduation(\s*(degree|course|type))?|qualifying\s*(degree|exam)|previous\s*(degree|qualification)|ug\s*background|degree)$/i,
   };
   const profileCols = head => { const m = {}; head.forEach((v, i) => { const t = norm(v); for (const k in PROFILE) if (m[k] == null && PROFILE[k].test(t)) m[k] = i; }); return m; };
@@ -387,6 +389,62 @@
     return [s];
   }
 
-  root.RAParser = { parseBlocks, parseRows, pdfTokens, CODE_RE, PROFILE_KEYS: Object.keys(PROFILE) };
+  /* ---------- student details (section, seat type, gender, UG course) from any table ----------
+   * rows: grid of cells. Every header row that has a Register No or Name column plus at least one detail column starts a table. */
+  function detailRows(rows) {
+    const out = []; let cols = null;
+    rows = rows.map(r => (r || []).map(norm));
+    for (const row of rows) {
+      const usn = row.findIndex(v => H.usn.test(v)), name = row.findIndex(v => H.name.test(v) || /^name$/i.test(v)), pc = profileCols(row);
+      if ((usn >= 0 || name >= 0) && Object.keys(pc).length) { cols = { usn, name, pc }; continue; }
+      if (!cols) continue;
+      const u = cols.usn >= 0 ? row[cols.usn].toUpperCase().replace(/\s+/g, '') : '', n = cols.name >= 0 ? row[cols.name] : '';
+      if (!(u && /\d/.test(u)) && !(n && /[A-Za-z]{2}/.test(n))) continue;
+      if (/^(total|grand total|sum)\b/i.test(n)) continue;
+      const d = readProfile({ usn: u && /\d/.test(u) ? u : '', name: n }, row, cols.pc);
+      if (Object.keys(PROFILE).some(k => d[k])) out.push(d);
+    }
+    return out;
+  }
+  // a PDF table: tokens -> lines -> cells under the header columns
+  function detailTokens(tokens) {
+    const lines = [];
+    for (const t of tokens.slice().sort((a, b) => a.page - b.page || a.y - b.y || a.x - b.x)) {
+      const l = lines[lines.length - 1];
+      if (l && l.page === t.page && Math.abs(l.y - t.y) <= 3) l.items.push(t); else lines.push({ page: t.page, y: t.y, items: [t] });
+    }
+    const grid = []; let anchors = null;
+    for (const l of lines) {
+      l.items.sort((a, b) => a.x - b.x);
+      // heading words may come separately ("Register" "No"): join neighbours when together they name a column
+      const known = v => H.usn.test(v) || H.name.test(v) || /^name$/i.test(v) || H.sno.test(v) || Object.values(PROFILE).some(re => re.test(v));
+      const head = [];
+      for (const t of l.items) { const p = head[head.length - 1], j = p && norm(p.s + ' ' + t.s);
+        if (p && !known(norm(p.s)) && t.x - (p.x + (p.w || 0)) < 40 && (known(j) || !known(norm(t.s)))) head[head.length - 1] = { x: p.x, w: t.x + (t.w || 0) - p.x, s: j }; else head.push({ x: t.x, w: t.w, s: t.s }); }
+      const texts = head.map(t => norm(t.s));
+      const isHead = texts.some(v => H.usn.test(v) || H.name.test(v) || /^name$/i.test(v)) && texts.some(v => Object.values(PROFILE).some(re => re.test(v)));
+      if (isHead) { anchors = head.map(t => t.x); grid.push(texts); continue; }
+      if (!anchors) continue;
+      const row = anchors.map(() => '');
+      for (const t of l.items) { let c = 0; for (let i = 0; i < anchors.length; i++) if (t.x + 12 >= anchors[i]) c = i;   /* a cell may start a little left of its heading */ row[c] = (row[c] ? row[c] + ' ' : '') + norm(t.s); }
+      grid.push(row);
+    }
+    return detailRows(grid);
+  }
+
+  // specialisation batch from a sheet name: "Fin ( A)" -> Finance A, "Mkg. (B)" -> Marketing B, "HR" / "All BA" -> one batch (all = list of the whole area)
+  const BATCH_AREAS = [['Finance', /^(fin|finance|financial)$/], ['Marketing', /^(mkg|mktg|mkt|marketing)$/], ['Human Resource', /^(hr|hrm|human)$/],
+    ['AI & Business Analytics', /^(ba|bam|analytics|ai)$/], ['Operations & SCM', /^(scm|ops|operations|supply|om)$/]];
+  function sheetBatch(name) {
+    const t = String(name || '').replace(/[().\-_,]/g, ' ').trim().split(/\s+/).filter(Boolean);
+    let area = null;
+    for (const w of t) for (const [a, re] of BATCH_AREAS) if (!area && re.test(w.toLowerCase())) area = a;
+    if (!area) return null;
+    const all = t.some(w => /^all$/i.test(w));
+    const letter = !all && t.length > 1 && /^[A-Z]$/i.test(t[t.length - 1]) ? t[t.length - 1].toUpperCase() : '';
+    return { area, letter, all };
+  }
+
+  root.RAParser = { parseBlocks, parseRows, pdfTokens, detailRows, detailTokens, sheetBatch, CODE_RE, PROFILE_KEYS: Object.keys(PROFILE) };
   if (typeof module !== 'undefined') module.exports = root.RAParser;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -63,7 +63,7 @@
       const fill = d.fill ? idx(fills, `<fill><patternFill patternType="solid"><fgColor rgb="FF${d.fill}"/><bgColor indexed="64"/></patternFill></fill>`) : 0;
       const border = Math.max(0, borders.indexOf(d.border || 'none'));
       let fmt = 0; if (d.fmt) fmt = BUILTIN_FMT[d.fmt] != null ? BUILTIN_FMT[d.fmt] : 164 + idx(fmts, d.fmt);
-      const al = d.h || d.v || d.wrap || d.indent ? `<alignment${d.h ? ` horizontal="${d.h}"` : ''}${d.v ? ` vertical="${d.v}"` : ''}${d.wrap ? ' wrapText="1"' : ''}${d.indent ? ` indent="${d.indent}"` : ''}/>` : '';
+      const hz = d.h || (d.indent ? 'left' : ''), al = hz || d.v || d.wrap || d.indent ? `<alignment${hz ? ` horizontal="${hz}"` : ''}${d.v ? ` vertical="${d.v}"` : ''}${d.wrap ? ' wrapText="1"' : ''}${d.indent ? ` indent="${d.indent}"` : ''}/>` : '';
       xfs.push(`<xf numFmtId="${fmt}" fontId="${font}" fillId="${fill}" borderId="${border}" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1"${al ? ' applyAlignment="1">' + al + '</xf>' : '/>'}`);
       index.set(key, xfs.length - 1); return xfs.length - 1;
     }

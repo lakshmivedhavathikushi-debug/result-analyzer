@@ -42,6 +42,22 @@
     return sec ? '' : Object.entries(map).map(([k, v]) => `${k}: ${v}`).join('; ');
   }
 
+  /* Which students sit together for a subject:
+   *   class = class section (A/B/C) · batch = specialisation batch of the subject's area (Finance A/B…) · all = one group
+   * Auto: a subject that (almost) everyone takes uses the class section; an elective uses the batch when batches were uploaded. */
+  const AREA_SHORT = { 'Finance': 'Finance', 'Marketing': 'Marketing', 'Human Resource': 'HR', 'AI & Business Analytics': 'Business Analytics', 'Operations & SCM': 'SCM' };
+  function groupMode(R, code, setting) {
+    if (setting === 'class' || setting === 'batch' || setting === 'all') return setting;
+    const S = R.subjects[code]; if (!S) return 'class';
+    return !S.common && S.entries.some(e => e.st.batches && e.st.batches[S.area]) ? 'batch' : 'class';
+  }
+  function groupOf(st, area, mode) {
+    if (mode === 'all') return { key: 'all', label: 'All students', letter: '' };
+    if (mode === 'batch') { const b = st.batches && st.batches[area], a = AREA_SHORT[area] || area;
+      return b ? { key: 'b' + b, label: b === 'All' ? `${a} (one batch)` : `${a} ${b}`, letter: b === 'All' ? '' : b } : { key: 'zz', label: 'Not in a batch list', letter: '' }; }
+    return st.section ? { key: 's' + st.section, label: 'Section ' + st.section, letter: st.section } : { key: 'zz', label: '', letter: '' };
+  }
+
   function sheets(ctx) {
     const { R, I, A, rules, subjName } = ctx, m = R.meta || {}, S = R.students;
     const facRaw = code => (ctx.faculty && ctx.faculty(code)) || '';
@@ -50,9 +66,13 @@
     const made = new Date().toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' });
     const passRule = `Pass rule: CIA ≥ ${rules.ciaMinPct}% to sit SEE, SEE ≥ ${rules.seeMinPct}%`;
     const missing = Object.keys(PROF).map(k => [k, S.filter(s => !s[k]).length]).filter(x => x[1]);
-    const gapLine = missing.length ? `⚠ Not in the uploaded file: ${missing.map(([k, n]) => `${PROF[k]} (${n === S.length ? 'all' : n} students)`).join(', ')}. Shown as “Not given” – see the “Data notes” sheet.` : '';
-    const prof = (s, k, z) => s[k] ? cell(s[k], k === 'section' || k === 'gender' ? N : null, z) : cell('Not given', Object.assign({ h: k === 'section' || k === 'gender' ? 'center' : undefined }, WARN));
+    const gapLine = missing.length ? `⚠ Not in the uploaded file: ${missing.map(([k, n]) => `${PROF[k]} (${n === S.length ? 'all' : n} students)`).join(', ')}. Left blank – see the “Data Notes” sheet.` : '';
+    const prof = (s, k, z) => cell(s[k] || null, k === 'section' || k === 'gender' ? N : null, z);   // missing = left blank (mentioned once at the top)
     const subj = code => R.subjects[code] || {};
+    // optional columns, only when the data has them: major / minor specialisation and specialisation batches
+    const batchText = s => s.batches ? Object.entries(s.batches).map(([a, b]) => b === 'All' ? (AREA_SHORT[a] || a) : `${AREA_SHORT[a] || a} ${b}`).sort().join(' · ') : '';
+    const extraVal = (s, k) => k === 'batches' ? batchText(s) || null : s[k] || null;
+    const EXTRA = [['specMajor', 'Major Specialisation', 18], ['specMinor', 'Minor Specialisation', 18], ['batches', 'Specialisation Batches', 26]].filter(([k]) => S.some(s => extraVal(s, k)));
     const ranked = S.filter(s => s.pass && s.sgpa != null).sort((a, b) => a.rank - b.rank);
     const out = [];
 
@@ -82,7 +102,7 @@
 
     // ---------- 1. Master Data ----------
     {
-      const fixed = [['Sl.No', 6], ['Register No', 17], ['Name', 28], ['Section', 8], ['Seat Type', 17], ['Gender', 8], ['UG Equivalent Course', 30]];
+      const fixed = [['Sl.No', 6], ['Register No', 17], ['Name', 28], ['Section', 8], ['Seat Type', 17], ['Gender', 8], ['UG Equivalent Course', 30]].concat(EXTRA.map(([, l, w]) => [l, w]));
       const grp = [['Code', 11], ['CIA', 6], ['SEE', 6], ['Total', 7], ['Grade Point', 7], ['Credits', 7], ['Credit Points', 8]];
       const tail = [['Total CIA', 8], ['Total SEE', 8], ['Total Marks', 9], ['% Marks', 9], ['Total Credit Points', 10], ['SGPA', 8], ['Grade', 7], ['Result', 8], ['Failed Subjects', 9], ['Class', 24], ['Rank', 6]];
       const cols = fixed.map(x => x[1]).concat(...Array(G).fill(grp.map(x => x[1])), tail.map(x => x[1]));
@@ -97,7 +117,7 @@
       const first = sh.rows.length;
       S.slice().sort((a, b) => (a.sno || 0) - (b.sno || 0)).forEach((s, idx) => {
         const z = idx % 2 === 1;
-        const row = [cell(s.sno != null ? s.sno : idx + 1, N, z), cell(s.usn, null, z), cell(s.name, { b: 1 }, z), prof(s, 'section', z), prof(s, 'seat', z), prof(s, 'gender', z), prof(s, 'ug', z)];
+        const row = [cell(s.sno != null ? s.sno : idx + 1, N, z), cell(s.usn, null, z), cell(s.name, { b: 1 }, z), prof(s, 'section', z), prof(s, 'seat', z), prof(s, 'gender', z), prof(s, 'ug', z)].concat(EXTRA.map(([k]) => cell(extraVal(s, k), null, z)));
         for (let g = 0; g < G; g++) {
           const mk = s.marks[g];
           if (!mk) { for (let i = 0; i < 7; i++) row.push(cell(null, null, z)); continue; }
@@ -178,7 +198,7 @@
         const H = { Strong: PASS, Moderate: Object.assign({ b: 1, h: 'center' }, WARN, { i: 0 }), Low: Object.assign({ b: 1, h: 'center' }, FAIL) }[health];
         const fac = opts ? '' : (facultyFor(facRaw(x.code)) || null);
         const r = sh.add([cell(opts ? '' : ++n, Object.assign({}, N, sty), Z), cell(label, Object.assign({ b: 1 }, sty), Z), cell(name, Object.assign({ wrap: 1 }, sty), Z),
-          opts ? cell('', sty) : fac ? cell(fac, { wrap: 1 }, Z) : cell('Not assigned', WARN),
+          cell(opts ? '' : fac, Object.assign({ wrap: 1 }, sty), Z),
           cell(opts ? '' : subj(x.code).credits || (subj(x.code).entries[0] && subj(x.code).entries[0].m.cr), Object.assign({}, N, sty), Z),
           cell(x.reg, Object.assign({}, N, sty), Z), cell(x.appeared, Object.assign({}, N, sty), Z), cell(x.ab, Object.assign({}, N, sty, x.ab ? FAIL : null), Z),
           cell(x.ns, Object.assign({}, N, sty, x.ns ? FAIL : null), Z), cell(x.mp, Object.assign({}, N, sty, x.mp ? FAIL : null), Z),
@@ -253,11 +273,12 @@
     // ---------- 5. Top 15 ----------
     {
       const top = ranked.filter(s => s.rank <= 15);
-      const sh = sheet('Top 15 Students', `Top 15 students by SGPA${top.length > 15 ? ' (ties included)' : ''}`, [7, 17, 28, 8, 18, 9, 32, 8, 7, 9, 24], { warn: true });
-      const hr = sh.head(['Rank', 'Register No', 'Name', 'Section', 'Seat Type', 'Gender', 'Graduation', 'SGPA', 'Grade', '% Marks', 'Class']);
+      const MM = EXTRA.filter(([k]) => k !== 'batches');
+      const sh = sheet('Top 15 Students', `Top 15 students by SGPA${top.length > 15 ? ' (ties included)' : ''}`, [7, 17, 28, 8, 18, 9, 32].concat(MM.map(x => x[2]), [8, 7, 9, 24]), { warn: true });
+      const hr = sh.head(['Rank', 'Register No', 'Name', 'Section', 'Seat Type', 'Gender', 'Graduation'].concat(MM.map(x => x[1]), ['SGPA', 'Grade', '% Marks', 'Class']));
       top.forEach((s, i) => {
         const z = i % 2 === 1, md = medal(s.rank), M = md ? { fill: md } : null;
-        sh.add([cell(s.rank, Object.assign({ b: 1, sz: md ? 12 : 11 }, N, M), z), cell(s.usn, M, z), cell(s.name, Object.assign({ b: 1 }, M), z), prof(s, 'section', z), prof(s, 'seat', z), prof(s, 'gender', z), prof(s, 'ug', z),
+        sh.add([cell(s.rank, Object.assign({ b: 1, sz: md ? 12 : 11 }, N, M), z), cell(s.usn, M, z), cell(s.name, Object.assign({ b: 1 }, M), z), prof(s, 'section', z), prof(s, 'seat', z), prof(s, 'gender', z), prof(s, 'ug', z), ...MM.map(([k]) => cell(extraVal(s, k), null, z)),
           cell(s.sgpa, Object.assign({ b: 1 }, D2), z), gradeCell(s.grade, z), cell(s.pct / 100, PCT, z), cell(s.classDesc, null, z)]);
       });
       if (!top.length) sh.add([cell('No student has passed all subjects yet.', WARN)]);
@@ -267,21 +288,21 @@
 
     // ---------- 6. Faculty Wise ----------
     {
-      const secs = [...new Set(S.map(s => s.section).filter(Boolean))].sort();
-      const sh = sheet('Faculty Wise', 'Faculty-wise result – each subject by section', [5, 11, 36, 30, 8, 9, 7, 6, 6, 8, 8, 9, 9],
-        { warn: true, info: `Faculty names come from Subjects setup. A different teacher per section can be written as “A: Dr X; B: Dr Y”. NSSR = CIA below ${rules.ciaMinPct}%` });
-      const hr = sh.head(['Sl.No', 'Subject Code', 'Subject Name', 'Faculty Name', 'Section', 'Students', 'NSSR', 'AB', 'MP', 'Failed', 'Passed', 'Pass %', 'Avg Total']);
+      const sh = sheet('Faculty Wise', 'Faculty-wise result – each subject by section or specialisation batch', [5, 11, 36, 30, 18, 9, 7, 6, 6, 8, 8, 9, 9],
+        { warn: true, info: `Core subjects use the class section, electives the specialisation batch (change per subject in Subjects setup). Faculty per section / batch: “A: Dr X; B: Dr Y”. NSSR = CIA below ${rules.ciaMinPct}%` });
+      const hr = sh.head(['Sl.No', 'Subject Code', 'Subject Name', 'Faculty Name', 'Section / Batch', 'Students', 'NSSR', 'AB', 'MP', 'Failed', 'Passed', 'Pass %', 'Avg Total']);
       sh.heights[hr] = 30;
       const first = sh.rows.length;
       codes.forEach((code, i) => {
         const z = i % 2 === 1, e = subj(code).entries;
-        const parts = secs.length ? secs.map(sc => [sc, e.filter(x => x.st.section === sc)]).filter(p => p[1].length) : [['All', e]];
-        const none = e.filter(x => !x.st.section); if (secs.length && none.length) parts.push(['Not given', none]);
+        const mode = groupMode(R, code, ctx.groupBy && ctx.groupBy(code)), area = subj(code).area, by = new Map();
+        for (const x of e) { const g = groupOf(x.st, area, mode); if (!by.has(g.key)) by.set(g.key, Object.assign({ list: [] }, g)); by.get(g.key).list.push(x); }
+        const parts = [...by.values()].sort((a, b) => a.key.localeCompare(b.key));
         const r0 = sh.rows.length;
-        parts.forEach(([sc, list], j) => {
-          const x = subjRow(code, list), fac = facultyFor(facRaw(code), sc === 'All' || sc === 'Not given' ? '' : sc);
+        parts.forEach((g, j) => {
+          const x = subjRow(code, g.list), fac = facultyFor(facRaw(code), g.letter);
           sh.add([cell(j ? null : i + 1, N, z), cell(j ? null : code, { b: 1 }, z), cell(j ? null : subjName(code) || '–', { wrap: 1 }, z),
-            fac ? cell(fac, { wrap: 1 }, z) : cell('Not assigned', WARN), sc === 'Not given' ? cell(sc, WARN) : cell(sc, Object.assign({ b: 1 }, N), z),
+            cell(fac || null, { wrap: 1 }, z), cell(g.label || null, Object.assign({ b: 1 }, N), z),
             cell(x.reg, N, z), cell(x.ns, Object.assign({}, N, x.ns ? FAIL : null), z), cell(x.ab, Object.assign({}, N, x.ab ? FAIL : null), z), cell(x.mp, Object.assign({}, N, x.mp ? FAIL : null), z),
             cell(x.failed, Object.assign({ b: 1 }, N, x.failed ? FAIL : null), z), cell(x.passed, Object.assign({ b: 1 }, N), z), cell(pct(x.passed, x.reg), Object.assign({ b: 1 }, PCT), z), cell(round(x.avgT, 1), D1, z)]);
         });
@@ -296,7 +317,7 @@
     {
       const bip = codes.filter(c => /business\s*immersion|\bBIP\b/i.test(subjName(c)));
       const sh = sheet('BIP Top Students', 'Business Immersion Programme (BIP) – top students', [7, 17, 28, 8, 9, 9, 9, 9, 9]);
-      if (!bip.length) sh.note('No subject named “Business Immersion” was found. Give the subject its name in Subjects setup and download again.', WARN);
+      if (!bip.length) sh.note('Left blank: no subject named “Business Immersion” was found because subject names are missing. Add them in Subjects setup, or upload the office workbook with its “Subject Wise” sheet.');
       for (const code of bip) {
         const X = subj(code), e = X.entries.filter(x => x.m.total != null).sort((a, b) => b.m.total - a.m.total || (b.m.see || 0) - (a.m.see || 0));
         const tot = e.map(x => x.m.total);
@@ -317,14 +338,17 @@
     // ---------- 8. Group analysis ----------
     {
       const sh = sheet('Group Analysis', 'Results by section, seat type, gender and UG background', [40, 10, 10, 9, 10, 10, 10, 11, 10], { warn: true, tab: '7030A0' });
-      for (const k of Object.keys(PROF)) {
-        sh.section(`By ${PROF[k].toLowerCase()}`);
+      const GP = Object.assign({}, PROF, S.some(s => s.specMajor) ? { specMajor: 'Major specialisation' } : null, S.some(s => s.specMinor) ? { specMinor: 'Minor specialisation' } : null);
+      for (const k of Object.keys(GP)) {
+        const PROF = GP;
+        if (!S.some(s => s[k])) { sh.section(`By ${PROF[k].replace(/^[A-Z][a-z]/, x => x.toLowerCase())}`); sh.note(`${PROF[k]} is not in the uploaded file, so this part is left blank.`); sh.add([]); continue; }
+        sh.section(`By ${PROF[k].replace(/^[A-Z][a-z]/, x => x.toLowerCase())}`);
         sh.head(['Group', 'Students', 'Passed All', 'Failed', 'Pass %', 'Avg SGPA', 'Highest SGPA', 'Grade A+ or O', 'Avg % Marks']);
-        const by = {}; for (const s of S) (by[s[k] || 'Not given'] = by[s[k] || 'Not given'] || []).push(s);
+        const by = {}; for (const s of S) (by[s[k] || '(blank)'] = by[s[k] || '(blank)'] || []).push(s);
         const r1 = sh.rows.length;
-        Object.entries(by).sort((a, b) => (a[0] === 'Not given') - (b[0] === 'Not given') || (k === 'section' ? a[0].localeCompare(b[0]) : b[1].length - a[1].length)).forEach(([g, ss], i) => {
+        Object.entries(by).sort((a, b) => (a[0] === '(blank)') - (b[0] === '(blank)') || (k === 'section' ? a[0].localeCompare(b[0]) : b[1].length - a[1].length)).forEach(([g, ss], i) => {
           const z = i % 2 === 1, p = ss.filter(s => s.pass), sgs = p.map(s => s.sgpa).filter(v => v != null);
-          sh.add([g === 'Not given' ? cell(g, WARN) : cell(g, { b: 1 }, z), cell(ss.length, N, z), cell(p.length, N, z), cell(ss.length - p.length, Object.assign({}, N, ss.length - p.length ? FAIL : null), z),
+          sh.add([cell(g, { b: 1 }, z), cell(ss.length, N, z), cell(p.length, N, z), cell(ss.length - p.length, Object.assign({}, N, ss.length - p.length ? FAIL : null), z),
             cell(pct(p.length, ss.length), Object.assign({ b: 1 }, PCT), z), cell(round(avg(sgs), 2), Object.assign({ b: 1 }, D2), z), cell(sgs.length ? Math.max(...sgs) : null, D2, z),
             cell(p.filter(s => s.grade === 'O' || s.grade === 'A+').length, N, z), cell(avg(ss.map(s => s.pct).filter(v => v != null)) / 100, PCT, z)]);
         });
@@ -392,7 +416,7 @@
       const probs = R.issues.filter(i => i.kind !== 'profile');
       if (probs.length) notes.push(['Data check', `${probs.length} note(s) from the data check (${probs.filter(i => i.type === 'error').length} problem(s)).`, 'Open Data check in the app and download the error report for every cell in red / green.']);
       if (R.issues.some(i => i.type === 'fix')) notes.push(['Corrections', '“Apply corrections” was chosen at upload: wrong totals were replaced with CIA + SEE.', 'The error report shows each old and new value.']);
-      const sh = sheet('Data Notes', 'Data notes – what is missing and how to fill it', [5, 18, 70, 60], { tab: notes.length ? 'BF8F00' : '70AD47', info: 'Missing details never stop the workbook: they are shown as “Not given” or “Not assigned” (yellow) in the other sheets.' });
+      const sh = sheet('Data Notes', 'Data notes – what is missing and how to fill it', [5, 18, 70, 60], { tab: notes.length ? 'BF8F00' : '70AD47', info: 'Missing details never stop the workbook: those cells and sections are simply left blank in the other sheets.' });
       sh.head(['#', 'Area', 'What is missing', 'How to fill it']);
       if (!notes.length) sh.add([cell('', PASS), cell('All good', PASS), cell('Every student detail, faculty and subject name is present.', PASS), cell('', PASS)]);
       notes.forEach((n, i) => { const r = sh.add([cell(i + 1, N), cell(n[0], { b: 1 }), cell(n[1], Object.assign({ wrap: 1 }, WARN, { i: 0 })), cell(n[2], { wrap: 1 })]); sh.heights[r] = 32; });
@@ -402,6 +426,6 @@
     return out;
   }
 
-  root.RAWorkbook = { sheets, facultyFor };
+  root.RAWorkbook = { sheets, facultyFor, groupMode, groupOf };
   if (typeof module !== 'undefined') module.exports = root.RAWorkbook;
 })(typeof window !== 'undefined' ? window : globalThis);
