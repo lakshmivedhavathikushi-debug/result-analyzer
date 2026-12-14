@@ -279,25 +279,67 @@
   const V = {};
 
   // ---------- extraction report (shared by Upload preview and Data check) ----------
+  // What each kind of note means, why it happens and what the app did about it
+  const ISSUE_INFO = {
+    total: { title: 'Total does not equal CIA + SEE', why: 'The Total printed in the file is different from CIA + SEE. This usually means a wrong formula or a typing mistake in that column of the file.',
+      fix: '“Apply corrections” was chosen: the app used CIA + SEE as the total and recalculated the grade point and credit points from the handbook rules. Check them in the error report (green cells).',
+      error: 'Nothing has been changed: the totals in the file are used as they are. Download the error report to see every wrong cell in red, and what a correction would change in green, then choose below.' },
+    sgpafix: { title: 'SGPA / grade recalculated', why: 'The SGPA and grade printed for these students were worked out from the wrong totals above.', fix: 'The app recalculated SGPA (credit points ÷ credits) and the grade from the corrected grade points.' },
+    gp: { title: 'Grade point does not match the total', why: 'The grade point in the file is not what the rule gives for that total (total ÷ 10, rounded up to the next 0.5).', warn: 'The file’s grade point was kept. Check the file, or the rule if your scheme is different.' },
+    cp: { title: 'Credit points ≠ grade point × credits', why: 'Credit points should be grade point × credits.', warn: 'The file’s values were kept. Check that column in the file.' },
+    sgpa: { title: 'SGPA in the file differs from the recalculated SGPA', why: 'SGPA = total credit points ÷ total credits; the file shows a different value.', warn: 'The file’s SGPA was kept. Check those students in the file.' },
+    grade: { title: 'Grade does not match the SGPA', why: 'The overall grade in the file is not the one the handbook gives for that SGPA.', warn: 'The file’s grade was kept.' },
+    sgpafail: { title: 'SGPA shown for a student who failed a subject', why: 'Students with a failed subject normally have no SGPA until they clear it.', warn: 'The student is counted as failed and the SGPA is ignored.' },
+    totalcp: { title: 'Total credit points do not add up', why: 'The student’s total credit points in the file differ from the sum of the subjects.', warn: 'Subject values were used. Check the total column in the file.' },
+    sheetfail: { title: 'File gives grade point 0 though the marks pass', why: 'CIA and SEE meet the pass marks, but the file shows grade point 0 (fail).', warn: 'Counted as fail, as in the file. Check whether a pass rule (for example the CIA minimum) is different for this subject.' },
+    sheetpass: { title: 'File gives a grade point though the rules say fail', why: 'The marks are below a pass mark, but the file shows a grade point above 0.', warn: 'Counted as fail by the rules. Check the subject’s maximum marks and pass rules.' },
+    max: { title: 'Marks above the maximum', why: 'A CIA or SEE mark is higher than the maximum set for the subject.', warn: 'Set the correct maximum for that subject in Subject names & rules.' },
+    missing: { title: 'CIA or Total missing', why: 'No CIA or Total could be read for these subject entries; the cell may be empty or in an unexpected place.', error: 'These entries are left out of pass/fail counts. Check them in the file before saving.' },
+    gaps: { title: 'Serial numbers missing', why: 'Some serial numbers do not appear, so whole student rows may not have been read.', error: 'Check that every page / row of the file is included.' },
+    dup: { title: 'Same student appears more than once', why: 'The same USN appears in two rows.', warn: 'Both rows were kept. Remove the extra row in the file if it is a copy.' },
+    usn: { title: 'USN not found', why: 'A student row without a USN.', error: 'Check that row in the file.' },
+    name: { title: 'Name not found', why: 'A student row without a name.', warn: 'The marks were read; only the name is blank.' },
+    conflict: { title: 'Two sheets disagree about a mark', why: 'The same student appears in two sheets (or files) with different values.', warn: 'The value from the first sheet was kept.' },
+    twovalues: { title: 'Two values in one place', why: 'Two numbers were found where one mark should be.', warn: 'The first value was kept. Check this entry in the file.' },
+    twice: { title: 'Subject appears twice in a row', why: 'The same subject code is in two groups of the same student row.', warn: 'The first group was kept.' },
+  };
+  const KIND_ORDER = { error: 0, fix: 1, warn: 2 };
+  function issueGroups(X) {
+    const g = {};
+    for (const i of X.issues) {
+      const k = (i.kind || 'other') + '|' + i.type;
+      const x = g[k] = g[k] || { kind: i.kind || 'other', type: i.type, n: 0, usns: new Set(), codes: new Set(), sample: i };
+      x.n++; if (i.usn) x.usns.add(i.usn); if (i.code) x.codes.add(i.code);
+    }
+    return Object.values(g).sort((a, b) => KIND_ORDER[a.type] - KIND_ORDER[b.type] || b.n - a.n);
+  }
+  const issueTitle = i => (ISSUE_INFO[i.kind] || {}).title || 'Other note';
   function report(X) {
-    const c = X.completeness, warns = X.issues.length;
-    const ok = (good, text) => `<div class="check"><div class="ic ${good === true ? 'good' : good === 'warn' ? 'warn' : 'bad'}">${good === true ? '✓' : '!'}</div><div>${text}</div></div>`;
+    const c = X.completeness;
+    const ok = (good, text) => `<div class="check"><div class="ic ${good === true ? 'good' : good === 'warn' ? 'warn' : good === 'fix' ? 'fix' : 'bad'}">${good === true ? '✓' : good === 'fix' ? '↻' : '!'}</div><div>${text}</div></div>`;
+    const groups = issueGroups(X).filter(x => x.kind !== 'missing' && x.kind !== 'gaps');
     return `${ok(true, `<b>${X.files.map(f => esc(f.name) + (f.pages ? ` (${f.pages} pages)` : '') + ` – ${esc(f.layout)}`).join(', ') || 'Saved data'}</b>`)}
       ${ok(true, `<b>${c.students}</b> students and <b>${c.entries}</b> subject entries read, across <b>${Object.keys(X.subjects).length}</b> subject codes`)}
-      ${c.maxSno ? ok(c.gaps.length ? false : true, c.gaps.length ? `Serial numbers missing: ${c.gaps.join(', ')}` : `Serial numbers 1 – ${c.maxSno} all present, none skipped`) : ok(true, 'No serial-number column in this file – each USN counted once')}
-      ${ok(c.missing ? false : true, c.missing ? `${c.missing} entries have a missing CIA or Total` : 'Every subject entry has its CIA and Total (blank SEE = absent)')}
-      ${ok(warns ? 'warn' : true, warns ? `${warns} cross-check notes – see Data check` : 'Every printed Total, Grade Point, Credit Point, SGPA and Grade matches the pass rules (CIA ≥ ' + rules.ciaMinPct + '%, SEE ≥ ' + rules.seeMinPct + '%)')}`;
+      ${c.maxSno ? ok(c.gaps.length ? false : true, c.gaps.length ? `Serial numbers missing: ${c.gaps.join(', ')} <div class="why">${ISSUE_INFO.gaps.why} ${ISSUE_INFO.gaps.error}</div>` : `Serial numbers 1 – ${c.maxSno} all present, none skipped`) : ok(true, 'No serial-number column in this file – each USN counted once')}
+      ${ok(c.missing ? false : true, c.missing ? `${c.missing} entries have a missing CIA or Total <div class="why">${ISSUE_INFO.missing.why} ${ISSUE_INFO.missing.error}</div>` : 'Every subject entry has its CIA and Total (blank SEE = absent)')}
+      ${groups.length ? groups.map(x => { const info = ISSUE_INFO[x.kind] || {};
+        const codes = [...x.codes].sort(), who = `${x.usns.size} student${x.usns.size === 1 ? '' : 's'}` + (codes.length ? ` · subject${codes.length === 1 ? '' : 's'} ${codes.slice(0, 8).join(', ')}${codes.length > 8 ? ` +${codes.length - 8} more` : ''}` : '');
+        return ok(x.type === 'error' ? false : x.type === 'fix' ? 'fix' : 'warn', `<b>${x.n} × ${esc(info.title || 'Other note')}</b> <span class="muted">(${esc(who)})</span>
+          <div class="why"><b>Why:</b> ${esc(info.why || x.sample.msg)}${info[x.type] ? ` <b>${x.type === 'fix' ? 'What the app did:' : 'What happens:'}</b> ${esc(info[x.type])}` : ''}<br><span class="muted">Example: ${esc(x.sample.usn || '')} ${esc(x.sample.code || '')} – ${esc(x.sample.msg)}</span></div>`); }).join('')
+        : ok(true, 'Every printed Total, Grade Point, Credit Point, SGPA and Grade matches the pass rules (CIA ≥ ' + rules.ciaMinPct + '%, SEE ≥ ' + rules.seeMinPct + '%)')}`;
   }
   function issuesTable(X, id) {
     return table(id, [
-      { key: 'type', label: 'Type', html: r => r.type === 'error' ? '<span class="pill bad">Error</span>' : '<span class="pill warn">Check</span>' },
-      { key: 'usn', label: 'USN' }, { key: 'code', label: 'Subject' }, { key: 'msg', label: 'Note', wrap: true }], X.issues, { noun: 'notes', sheet: 'Data check' });
+      { key: 'type', label: 'Type', get: r => r.type, html: r => r.type === 'error' ? '<span class="pill bad">! Problem</span>' : r.type === 'fix' ? '<span class="pill blue">↻ Corrected</span>' : '<span class="pill warn">! Check</span>', xv: r => ({ error: 'Problem', fix: 'Corrected', warn: 'Check' })[r.type] },
+      { key: 'kind', label: 'What', get: r => issueTitle(r) },
+      { key: 'usn', label: 'USN' }, { key: 'code', label: 'Subject' }, { key: 'msg', label: 'Details', wrap: true }], X.issues, { noun: 'notes', sheet: 'Data check', sort: 'type', dir: 1 });
   }
 
   V.check = function () {
     const cur = resultList.find(r => r.id === currentId);
     let h = `<h2>Data check</h2><p class="sub">${cur ? `${esc(cur.title)} · uploaded by ${esc(cur.uploadedBy || '–')} on ${when(cur.uploadedAt)}` : ''}</p>
-      <div class="card"><h3>Extraction report</h3>${report(R)}</div>`;
+      <div class="card"><div class="cardh"><h3>Extraction report</h3><button class="btn" data-errrep="current">⬇ Download error report (Excel)</button></div>${report(R)}
+      ${dataset && dataset.totalPolicy === 'calc' ? '<p class="note" style="margin-top:12px">“Apply corrections” was chosen when this result set was saved: wrong totals were replaced with CIA + SEE (marked ↻). The error report shows the old and new values.</p>' : ''}</div>`;
     if (R.issues.length) h += `<div class="card"><h3>Cross-check notes</h3>${issuesTable(R, 'issues')}</div>`;
     h += `<div class="card"><h3>Every extracted mark</h3><p class="sub">Compare any row with the original file. Search by USN, name or subject code.</p>
       <div class="filters">${search('upload', 'q', 'Search USN, name or code…')}</div>${rawTable()}</div>`;
@@ -314,7 +356,8 @@
     return table('raw', [
       { key: 'sno', label: 'S.No', num: 1, get: r => r.s.sno }, { key: 'usn', label: 'USN', get: r => r.s.usn }, { key: 'name', label: 'Name', get: r => r.s.name },
       { key: 'code', label: 'Subject', get: r => r.m.code }, { key: 'cia', label: 'CIA', num: 1, get: r => r.m.cia }, { key: 'see', label: 'SEE', num: 1, get: r => r.m.see },
-      { key: 'total', label: 'Total', num: 1, get: r => r.m.total }, { key: 'gp', label: 'Grade pt', num: 1, get: r => r.m.gp }, { key: 'cr', label: 'Credits', num: 1, get: r => r.m.cr },
+      { key: 'total', label: 'Total', num: 1, get: r => r.m.total, html: r => r.m.fixed ? `<span class="pill blue" data-tip="Corrected: the file says ${r.m.fixed.total}, CIA + SEE = ${r.m.total}">↻ ${fmt(r.m.total)}</span>` : fmt(r.m.total) },
+      { key: 'sheetTotal', label: 'Total in file', num: 1, get: r => r.m.fixed ? r.m.fixed.total : r.m.total }, { key: 'gp', label: 'Grade pt', num: 1, get: r => r.m.gp }, { key: 'cr', label: 'Credits', num: 1, get: r => r.m.cr },
       { key: 'cp', label: 'Credit pts', num: 1, get: r => r.m.cp }, { key: 'st', label: 'Status', html: r => statusPill(r.m), xv: r => A.REASON[r.m.status] },
     ], rows, { noun: 'entries', sheet: 'All marks' });
   }
@@ -330,11 +373,22 @@
       const bm = fname.match(/(20\d{2})\s*[-–]\s*(\d{2,4})\s*batch/i);
       const title = [m.program, m.semester && 'Sem ' + m.semester, m.examType && /supplementary/i.test(m.examType) ? 'Supplementary' : '', m.examYear].filter(Boolean).join(' · ') || fname.replace(/\.[^.]+$/, '');
       const dup = resultList.find(r => r.title === title);
+      const totalIssues = PR.issues.filter(i => i.kind === 'total').length, serious = PR.issues.filter(i => i.type === 'error' || i.type === 'fix').length;
+      const needChoice = totalIssues && !pending.totalPolicy;
+      let preview = '';
+      if (totalIssues) { const RC = A.analyze(Object.assign({}, pending, { totalPolicy: 'calc' }), master, rules);
+        const fx = RC.issues.filter(i => i.kind === 'total' && i.type === 'fix'), sf = RC.issues.filter(i => i.kind === 'sgpafix');
+        preview = `${fx.length} totals, ${fx.filter(i => /grade point/.test(i.msg)).length} grade points and ${sf.length} students’ SGPA ${sf.filter(i => /grade /.test(i.msg)).length ? `(${sf.filter(i => /, grade /.test(i.msg)).length} with a different grade)` : ''} would change.`; }
       h += `<div class="card" style="margin-top:16px"><h3>Check before saving</h3>${report(PR)}
-        ${PR.issues.length ? `<details style="margin-top:8px"><summary>Show ${PR.issues.length} cross-check notes</summary>${issuesTable(PR, 'pendingIssues')}</details>` : ''}
+        ${PR.issues.length ? `<div style="margin:12px 0 4px"><button class="btn" data-errrep="pending">⬇ Download error report (Excel): problems in red, corrections in green</button></div>` : ''}
+        ${totalIssues ? `<div class="note" style="margin-top:12px"><b>${totalIssues} totals in this file do not equal CIA + SEE.</b> Nothing is changed unless you choose to. If you apply corrections, ${preview} Check them in the error report first.
+          <div class="seg" style="margin-top:8px"><button class="${pending.totalPolicy === 'sheet' ? 'on' : ''}" data-policy="sheet">Keep the file as it is (no changes)</button><button class="${pending.totalPolicy === 'calc' ? 'on' : ''}" data-policy="calc">Apply corrections: use CIA + SEE and recalculate</button></div>
+          ${needChoice ? '<div class="warnline" style="margin-top:8px">Choose one of the two options to continue.</div>' : `<div class="muted" style="margin-top:6px">Chosen: ${pending.totalPolicy === 'calc' ? 'corrections will be applied and saved with the result set.' : 'the file will be saved exactly as it is; the wrong totals stay marked as problems.'}</div>`}</div>` : ''}
+        ${PR.issues.length ? `<details style="margin-top:8px" ${serious ? 'open' : ''}><summary>Show all ${PR.issues.length} notes, one per student / subject</summary>${issuesTable(PR, 'pendingIssues')}</details>` : ''}
+        ${serious ? `<label class="ack"><input type="checkbox" id="ack"> I have checked the ${serious} problem${pending.totalPolicy === 'calc' ? ' / corrected' : ''} entries above against the original result sheet (the error report shows each one).</label>` : ''}
         <div class="savebar"><label>Title <input id="saveTitle" class="inl" value="${esc(title)}"></label>
         <label>Batch <input id="saveBatch" class="inl n wide" value="${esc(bm ? bm[1] + '-' + bm[2] : '')}" placeholder="e.g. 2024-26"></label>
-        <button class="btn primary" id="btnSave">Save for everyone</button><button class="btn" id="btnDiscard">Discard</button></div>
+        <button class="btn primary" id="btnSave" ${serious || needChoice ? 'disabled title="Choose an option and tick the check box above first"' : ''}>Save for everyone</button><button class="btn" id="btnDiscard">Discard</button></div>
         ${dup ? `<p class="warnline">A result set called “${esc(title)}” already exists. Saving adds a second copy – delete the old one in Result sets if this replaces it.</p>` : ''}</div>`;
     }
     return h;
@@ -355,6 +409,9 @@
       } catch (e) { showErr(e); s.disabled = false; s.textContent = 'Save for everyone'; }
     };
     const x = $('#btnDiscard'); if (x) x.onclick = () => { pending = null; render(); };
+    const needChoice = !!document.querySelector('[data-policy]') && pending && !pending.totalPolicy;
+    const ack = $('#ack'); if (ack && s) ack.onchange = () => { s.disabled = !ack.checked || needChoice; s.title = s.disabled ? 'Choose an option and tick the check box above first' : ''; };
+    document.querySelectorAll('[data-policy]').forEach(b => b.onclick = () => { if (!pending) return; pending.totalPolicy = b.dataset.policy; render(); });
   };
 
   V.results = function () {
@@ -563,16 +620,18 @@
             ${dlist(grades.map((g, i) => ({ color: g === 'F' ? '#e0585a' : ['#2f7bff', '#4f9bd6', '#8cc4f2', '#cfdced', '#5e6b80'][Math.min(i, 4)], v: gc[g], label: g === 'F' ? 'With failures' : 'Grade ' + g })))}</div></div></div>
     </div>
     <div class="split">
-      <div class="card"><div class="cardh"><h3>Subject health</h3><span class="chip" data-view="subjects">View all</span></div>
-        <div class="legend"><span>${healthTag('Strong')} ${health.Strong}</span><span>${healthTag('Moderate')} ${health.Moderate}</span><span>${healthTag('Low')} ${health.Low}</span></div>
-        ${ranked.slice(0, 3).map(x => subjectCard(x.code)).join('')}</div>
-      <div class="card"><div class="cardh"><h3>Subjects vs topper</h3><span class="chip static">lowest average first</span></div>${pillRows(topRows)}
-        <h3 style="margin-top:22px">Needs attention</h3>
-        <div class="lcards" style="margin:0">
+      <div class="card"><div class="cardh"><h3>Subjects vs topper</h3><span class="chip static">lowest average first</span></div>${pillRows(topRows)}</div>
+      <div class="card"><h3>Needs attention</h3>
+        <div class="lcards" style="margin:0;grid-template-columns:1fr">
           <div class="lcard" data-go="failed"><div class="muted">Students with failures</div><div class="n">${fail}</div></div>
           <div class="lcard" data-go="insights|tab|border"><div class="muted">Missed SEE pass by ≤ ${rules.borderline}</div><div class="n">${I.borderline.justFailed.length}</div></div>
-          <div class="lcard" data-go="insights|tab|risk"><div class="muted">Weak internals (early warning)</div><div class="n">${I.atRisk.length}</div></div></div></div>
-    </div>`;
+          <div class="lcard" data-go="insights|tab|risk"><div class="muted">Weak internals (early warning)</div><div class="n">${I.atRisk.length}</div></div>
+          ${R.issues.length ? `<div class="lcard" data-view="check"><div class="muted">Data-check notes for this result set</div><div class="n">${R.issues.length}</div></div>` : ''}</div></div>
+    </div>
+    <div class="card"><div class="cardh"><h3>Subject health · all ${subs.length} subjects</h3>
+      <div class="seg noprint">${['All', 'Low', 'Moderate', 'Strong'].map(k => `<button class="${(ui.overview && ui.overview.health || 'All') === k ? 'on' : ''}" data-seg="overview|health|${k}">${k === 'All' ? 'All' : k} <span class="muted">${k === 'All' ? subs.length : health[k]}</span></button>`).join('')}</div></div>
+      <p class="muted" style="margin:-4px 0 12px;font-size:12.5px">Weakest first. <b>Strong</b>: pass ≥ 98% and average ≥ 70. <b>Low</b>: pass below 95%, average below 62, or 3+ warning flags. <b>Moderate</b>: the rest. Click a subject for its full analysis.</p>
+      <div class="grid g3">${ranked.filter(x => { const h = ui.overview && ui.overview.health || 'All'; return h === 'All' || I.subjects[x.code].health === h; }).map(x => subjectCard(x.code)).join('') || '<p class="muted">No subjects in this group.</p>'}</div></div>`;
   };
   function resultTitle() { const r = resultList.find(x => x.id === currentId); return r ? r.title + (r.batch ? ' · Batch ' + r.batch : '') : ''; }
 
@@ -1079,13 +1138,34 @@
       <div class="kv"><div><span>Result</span><b>${s.pass ? 'Pass' : `Fail – ${s.failCount} subject(s)`}</b></div><div><span>SGPA</span><b>${fmt(s.sgpa, 2)}</b></div>
       <div><span>Grade</span><b>${esc(s.grade)}</b></div><div><span>% marks</span><b>${fmt(s.pct, 2)}%</b></div><div><span>Class</span><b style="font-size:13.5px">${esc(s.classDesc)}</b></div>
       <div><span>Rank</span><b>${s.rank || '–'}</b></div><div><span>Credits</span><b>${fmt(s.credits)}</b></div></div>
+      ${s.fixed ? `<div class="note">↻ ${s.fixed} total(s) in the file did not equal CIA + SEE and were corrected; SGPA and grade were recalculated${s.sheetSgpa && s.sheetSgpa !== '-' ? ` (the file said SGPA ${esc(s.sheetSgpa)}${s.sheetGrade ? ', grade ' + esc(s.sheetGrade) : ''})` : ''}.</div>` : ''}
       <div class="tablewrap"><table><thead><tr><th>Code</th><th>Subject</th><th class="num">CIA</th><th class="num">SEE</th><th class="num">Total</th><th class="num">Grade pt</th><th class="num">Credits</th><th class="num">Credit pts</th><th>Status</th></tr></thead>
       <tbody>${s.marks.map(m => `<tr><td>${esc(m.code)}</td><td>${esc(subjName(m.code))}</td><td class="num">${fmt(m.cia)}<span class="muted">/${m.ciaMax}</span></td><td class="num">${fmt(m.see)}<span class="muted">/${m.seeMax}</span></td>
-        <td class="num">${fmt(m.total)}</td><td class="num">${fmt(m.gp)}</td><td class="num">${fmt(m.cr)}</td><td class="num">${fmt(m.cp)}</td><td>${statusPill(m)} ${m.pass ? '' : `<span class="muted">${esc(A.REASON[m.status])}</span>`}</td></tr>`).join('')}</tbody></table></div>`;
+        <td class="num">${m.fixed ? `<span class="pill blue" data-tip="Corrected: the file says ${m.fixed.total}, CIA + SEE = ${m.total}">↻ ${fmt(m.total)}</span>` : fmt(m.total)}</td><td class="num">${fmt(m.gp)}</td><td class="num">${fmt(m.cr)}</td><td class="num">${fmt(m.cp)}</td><td>${statusPill(m)} ${m.pass ? '' : `<span class="muted">${esc(A.REASON[m.status])}</span>`}</td></tr>`).join('')}</tbody></table></div>`;
     $('#modal').classList.add('on');
   }
 
   // ---------- file handling ----------
+  // Add students to a list, joining rows for the same USN (e.g. a "Fail" sheet that repeats students from the main sheet).
+  // Missing values are filled in; different values are reported and the first one is kept.
+  function mergeStudents(into, list, issues, where) {
+    const by = new Map(into.map(s => [s.usn, s])); let joined = 0;
+    for (const s of list) {
+      const old = s.usn && by.get(s.usn);
+      if (!old) { into.push(s); if (s.usn) by.set(s.usn, s); continue; }
+      joined++;
+      for (const k of ['name', 'sno', 'sgpa', 'grade', 'totalCP']) if ((old[k] == null || old[k] === '') && s[k] != null && s[k] !== '') old[k] = s[k];
+      for (const code of s.order) {
+        const a = old.subjects[code], b = s.subjects[code];
+        if (!a) { old.subjects[code] = b; old.order.push(code); continue; }
+        for (const k in b) {
+          if (a[k] == null) a[k] = b[k];
+          else if (a[k] !== b[k]) issues.push({ type: 'warn', kind: 'conflict', field: k.replace(/Flag$/, ''), usn: s.usn, code, msg: `${where} gives ${k.toUpperCase()} ${b[k]}, the first sheet/file gives ${a[k]} - kept ${a[k]}` });
+        }
+      }
+    }
+    return joined;
+  }
   async function handleFiles(files) {
     if (!files.length || !canEdit()) return;
     const prog = $('#prog'), bar = prog && prog.firstElementChild, txt = $('#progText');
@@ -1105,17 +1185,26 @@
           say(`Reading ${f.name}…`, fi / files.length);
           const wb = XLSX.read(buf, { type: 'array' });
           res = { students: [], issues: [], meta: {}, layout: '' };
+          const LAYOUT = { block: 'result-sheet layout', wide: 'one row per student', long: 'one row per subject entry', groups: 'one row per student, subject code in each group' };
           for (const sn of wb.SheetNames) {
             const rows = XLSX.utils.sheet_to_json(wb.Sheets[sn], { header: 1, defval: '', raw: true });
             const r = P.parseRows(rows, sn);
-            if (r.students.length) { res.students.push(...r.students); res.issues.push(...r.issues); res.meta = Object.assign({}, r.meta, res.meta); res.layout = (res.layout ? res.layout + ', ' : '') + `sheet "${sn}": ${({ block: 'result-sheet layout', wide: 'one row per student', long: 'one row per subject entry' })[r.layout] || r.layout}`; }
+            for (const k in r.meta || {}) if (r.meta[k] && !res.meta[k]) res.meta[k] = r.meta[k];   // summary sheets can still carry the institution / exam name
+            if (!r.students.length) continue;
+            res.issues.push(...r.issues);
+            const joined = mergeStudents(res.students, r.students, res.issues, `Sheet "${sn}"`);
+            const fresh = r.students.length - joined;
+            res.layout = (res.layout ? res.layout + ', ' : '') + `sheet "${sn}": ${LAYOUT[r.layout] || r.layout}` +
+              (joined ? (fresh ? ` (${joined} students already in an earlier sheet, joined)` : ` (same ${joined} students as an earlier sheet, joined, not counted again)`) : '');
           }
         }
         if (!res.students.length) throw new Error(`No student marks found in ${f.name}. Expected subject codes like 23MBA231 with CIA / SEE / Total.`);
         res.students.forEach(s => s.file = f.name);
-        merged.students.push(...res.students); merged.issues.push(...res.issues);
+        merged.issues.push(...res.issues);
+        const joinedF = mergeStudents(merged.students, res.students, merged.issues, f.name);
+
         for (const k in res.meta) if (res.meta[k] && !merged.meta[k]) merged.meta[k] = res.meta[k];
-        merged.files.push({ name: f.name, pages, layout: res.layout === 'block' ? 'result-sheet layout' : res.layout, students: res.students.length });
+        merged.files.push({ name: f.name, pages, layout: (res.layout === 'block' ? 'result-sheet layout' : res.layout) + (joinedF ? ` (${joinedF} students already in an earlier file, joined by USN)` : ''), students: res.students.length });
       }
       if (files.length > 1) { // renumber serials so merged files don't look like gaps
         merged.students.forEach((s, i) => { s.origSno = s.sno; s.sno = i + 1; });
@@ -1126,6 +1215,120 @@
       console.error(e); say('', 0); alert('Could not read the file: ' + (e.message || e));
     }
   }
+
+  // ---------- error report: Excel with the file's problems in red and the app's corrections in green ----------
+  const FIELD_LABEL = { cia: 'CIA', see: 'SEE', total: 'Total', gp: 'Grade Point', cr: 'Credits', cp: 'Credit Points', sgpa: 'SGPA', grade: 'Grade', totalCP: 'Total credit points', usn: 'Register No', name: 'Name', code: 'Subject code' };
+  const MARK_KEYS = ['cia', 'see', 'total', 'gp', 'cr', 'cp'];
+  const fieldsOf = i => i.fields || (i.field ? [i.field] : []);
+  const same = (a, b) => (a == null || a === '' || a === '-') && (b == null || b === '' || b === '-') ? true : (typeof a === 'number' || typeof b === 'number') ? Math.abs(+a - +b) < 0.005 : String(a) === String(b);
+  function errorReport(ds, label) {
+    const RA = A.analyze(Object.assign({}, ds, { totalPolicy: 'sheet' }), master, rules);   // the file exactly as it is
+    const RC = A.analyze(Object.assign({}, ds, { totalPolicy: 'calc' }), master, rules);    // with the app's corrections
+    const byUsn = (issues) => { const m = new Map(); for (const i of issues) { const k = i.usn || ''; if (!m.has(k)) m.set(k, []); m.get(k).push(i); } return m; };
+    const probA = byUsn(RA.issues), probC = byUsn(RC.issues.filter(i => i.type !== 'fix'));
+    const corr = new Map(RC.students.map(s => [s.usn, s]));
+    const badSet = list => new Set((list || []).flatMap(i => fieldsOf(i).map(f => (i.code || '') + '|' + f)));
+    const G = Math.max(1, ...ds.students.map(s => s.order.length));
+    const head = ['Sl.No', 'Register No', 'Name'];
+    for (let g = 1; g <= G; g++) head.push('SUB' + g, 'CIA', 'SEE', 'TOTAL', 'Grade Point', 'Credits', 'Credit Points');
+    const widths = [6, 17, 28].concat(Array(G).fill([11, 6, 6, 7, 7, 7, 8]).flat());
+    const num = v => typeof v === 'string' && /^-?\d+(\.\d+)?$/.test(v.trim()) ? +v : v;
+    const raw = (d, k) => d[k] != null ? d[k] : (d[k + 'Flag'] || null);
+    const title = (t, sub) => [[{ v: t, s: 'title' }], [{ v: sub, s: 'note' }], []];
+    const when = new Date().toLocaleString('en-IN');
+
+    // sheet 1: the file as it is, problems in red
+    const s1 = title('1. The file as uploaded – problems marked in red', `Red cell = a value that does not match the rules or other values, or is missing. The reason is in the Remarks column. ${label} · ${when}`);
+    s1.push(head.concat(['Total credit points', 'SGPA', 'GRADE', 'Problems', 'Remarks']).map(v => ({ v, s: 'head' })));
+    let redCells = 0;
+    for (const s of ds.students) {
+      const iss = probA.get(s.usn) || [], bad = badSet(iss), R_ = (v, key) => { if (bad.has(key)) { redCells++; return { v, s: 'red' }; } return v; };
+      const row = [s.sno, R_(s.usn, '|usn'), R_(s.name, '|name')];
+      for (let g = 0; g < G; g++) {
+        const code = s.order[g];
+        if (!code) { row.push(null, null, null, null, null, null, null); continue; }
+        const d = s.subjects[code] || {};
+        row.push(R_(code, code + '|code'), ...MARK_KEYS.map(k => R_(raw(d, k), code + '|' + k)));
+      }
+      row.push(R_(s.totalCP, '|totalCP'), R_(num(s.sgpa), '|sgpa'), R_(s.grade, '|grade'),
+        iss.length ? { v: iss.length, s: 'red' } : 0,
+        iss.length ? { v: iss.map(i => (i.code ? i.code + ': ' : '') + i.msg).join('\n'), s: 'redwrap' } : 'OK');
+      s1.push(row);
+    }
+
+    // sheet 2: after the app's corrections, changed cells in green
+    const s2 = title('2. After the app’s corrections – changed values marked in green', `Green cell = value the app changed (the old value is in Remarks). Red cell = a problem the app could not correct. These values are used in the analysis only if "Apply corrections" was chosen at upload.`);
+    s2.push(head.concat(['Total credit points', 'SGPA', 'GRADE', 'Changes', 'Remarks']).map(v => ({ v, s: 'head' })));
+    let greenCells = 0, changedStudents = 0;
+    for (const s of ds.students) {
+      const c = corr.get(s.usn); if (!c) continue;
+      const left = probC.get(s.usn) || [], bad = badSet(left), notes = [];
+      const cell = (v, old, key, lab, code) => {
+        if (bad.has(key)) return { v, s: 'red' };
+        if (!same(v, old)) { greenCells++; notes.push(`${code ? code + ' ' : ''}${lab} ${old == null ? 'blank' : old} → ${v}`); return { v, s: 'green' }; }
+        return v;
+      };
+      const row = [s.sno, s.usn, s.name];
+      for (let g = 0; g < G; g++) {
+        const code = s.order[g];
+        if (!code) { row.push(null, null, null, null, null, null, null); continue; }
+        const d = s.subjects[code] || {}, m = c.marks.find(x => x.code === code) || {};
+        row.push(code, ...MARK_KEYS.map(k => cell(k === 'total' || k === 'gp' || k === 'cp' ? (m[k] != null ? m[k] : raw(d, k)) : raw(d, k), raw(d, k), code + '|' + k, FIELD_LABEL[k], code)));
+      }
+      const tcp = c.fixed ? r2(c.marks.reduce((a, m) => a + (m.cp || 0), 0)) : s.totalCP;
+      const sg = c.fixed ? (c.pass ? c.sgpa : s.sgpa) : s.sgpa, gr = c.fixed ? (c.pass ? c.grade : s.grade) : s.grade;
+      row.push(cell(tcp, s.totalCP, '|totalCP', 'Total credit points'), cell(num(sg), num(s.sgpa), '|sgpa', 'SGPA'), cell(gr, s.grade, '|grade', 'Grade'));
+      if (notes.length) changedStudents++;
+      const rem = notes.length ? 'Changed: ' + notes.join('; ') + (left.length ? '\nStill to check: ' + left.map(i => (i.code ? i.code + ': ' : '') + i.msg).join('; ') : '')
+        : left.length ? 'Still to check: ' + left.map(i => (i.code ? i.code + ': ' : '') + i.msg).join('; ') : 'No change';
+      row.push(notes.length ? { v: notes.length, s: 'green' } : 0, { v: rem, s: notes.length ? 'greenwrap' : left.length ? 'redwrap' : 'wrap' });
+      s2.push(row);
+    }
+
+    // sheet 3: one row per problem
+    const s3 = title('3. List of problems – one row per problem', 'Value in file = what the uploaded file says. After correction = what the app would use if "Apply corrections" is chosen (green when different).');
+    s3.push(['#', 'Type', 'Problem', 'Register No', 'Name', 'Subject', 'Cell', 'Value in file', 'After correction', 'Remarks'].map(v => ({ v, s: 'head' })));
+    const stByUsn = new Map(ds.students.map(s => [s.usn, s]));
+    RA.issues.forEach((i, n) => {
+      const s = stByUsn.get(i.usn), c = corr.get(i.usn), f = fieldsOf(i)[0];
+      let inFile = null, after = null;
+      if (s && f) {
+        if (i.code && MARK_KEYS.includes(f)) { inFile = raw(s.subjects[i.code] || {}, f); const m = c && c.marks.find(x => x.code === i.code); after = m && m[f] != null ? m[f] : inFile; }
+        else if (['sgpa', 'grade', 'totalCP', 'usn', 'name'].includes(f)) { inFile = s[f]; after = c && c.fixed ? (f === 'totalCP' ? r2(c.marks.reduce((a, m) => a + (m.cp || 0), 0)) : f === 'sgpa' ? c.sgpa : f === 'grade' ? c.grade : inFile) : inFile; }
+      }
+      s3.push([n + 1, { v: i.type === 'error' ? 'Problem' : 'Check', s: i.type === 'error' ? 'red' : 'yellow' }, issueTitle(i), i.usn || '', s ? s.name : '', i.code || '',
+        fieldsOf(i).map(x => FIELD_LABEL[x] || x).join(', '), inFile == null ? { v: '(blank)', s: 'red' } : { v: inFile, s: 'red' },
+        after == null || same(after, inFile) ? after : { v: after, s: 'green' }, { v: i.msg, s: 'wrap' }]);
+    });
+    if (!RA.issues.length) s3.push([{ v: 'No problems found – every value matches.', s: 'bold' }]);
+
+    // summary
+    const groups = issueGroups(RA);
+    const sum = [[{ v: 'Data check report', s: 'title' }], [{ v: label, s: 'bold' }], [{ v: 'Created ' + when, s: 'note' }], [],
+      [{ v: 'Students read', s: 'head' }, ds.students.length], [{ v: 'Subject entries read', s: 'head' }, RA.completeness.entries],
+      [{ v: 'Problems found', s: 'head' }, RA.issues.length ? { v: RA.issues.length, s: 'red' } : 0],
+      [{ v: 'Cells marked red (sheet 1)', s: 'head' }, redCells ? { v: redCells, s: 'red' } : 0],
+      [{ v: 'Values the app can correct (sheet 2)', s: 'head' }, greenCells ? { v: greenCells, s: 'green' } : 0],
+      [{ v: 'Students with corrections', s: 'head' }, changedStudents],
+      [{ v: 'Used in the analysis', s: 'head' }, { v: ds.totalPolicy === 'calc' ? 'Corrected values (sheet 2) – "Apply corrections" was chosen' : 'The file as uploaded (sheet 1) – no corrections applied', s: 'bold' }], [],
+      [{ v: 'Problem', s: 'head' }, { v: 'Count', s: 'head' }, { v: 'Students', s: 'head' }, { v: 'Subjects', s: 'head' }, { v: 'Why it happens', s: 'head' }, { v: 'What to do', s: 'head' }]];
+    for (const g of groups) { const info = ISSUE_INFO[g.kind] || {};
+      sum.push([{ v: info.title || 'Other note', s: g.type === 'error' ? 'red' : 'yellow' }, g.n, g.usns.size, [...g.codes].sort().join(', '), { v: info.why || g.sample.msg, s: 'wrap' }, { v: info[g.type] || '', s: 'wrap' }]); }
+    if (!groups.length) sum.push([{ v: 'No problems – every value in the file matches the rules.', s: 'green' }]);
+    sum.push([], [{ v: 'Colour key', s: 'bold' }], [{ v: 'Red', s: 'red' }, { v: 'Value in the file that does not match, or is missing (sheets 1 and 3)', s: 'plain' }],
+      [{ v: 'Green', s: 'green' }, { v: 'Value changed by the app’s correction (sheets 2 and 3)', s: 'plain' }], [{ v: 'Yellow', s: 'yellow' }, { v: 'Worth checking, not necessarily wrong', s: 'plain' }]);
+    const issueRows = RA.issues.filter(i => !i.usn).map(i => [{ v: issueTitle(i), s: 'red' }, { v: i.msg, s: 'wrap' }]);
+    if (issueRows.length) sum.push([], [{ v: 'Problems not tied to one student', s: 'bold' }], ...issueRows);
+
+    const tailW = [10, 8, 8, 9, 70];
+    RAXlsx.download([
+      { name: 'Summary', rows: sum, cols: [38, 12, 10, 30, 60, 60] },
+      { name: '1 File with errors', rows: s1, cols: widths.concat(tailW), freeze: { rows: 4, cols: 3 }, filterRow: 3 },
+      { name: '2 After correction', rows: s2, cols: widths.concat(tailW), freeze: { rows: 4, cols: 3 } },
+      { name: '3 List of problems', rows: s3, cols: [6, 10, 34, 17, 26, 12, 18, 14, 16, 80], freeze: { rows: 4 } },
+    ], 'Error report - ' + label.replace(/[\\/:*?"<>|]+/g, ' ').replace(/\.[a-z]{3,4}$/i, '').slice(0, 80) + '.xlsx');
+  }
+  const r2 = v => Math.round(v * 100) / 100;
 
   // ---------- full export ----------
   function exportAll() {
@@ -1175,6 +1378,9 @@
   // ---------- events ----------
   document.addEventListener('click', e => {
     if (e.target.closest('[data-print]')) { window.print(); return; }
+    const er = e.target.closest('[data-errrep]');
+    if (er) { const ds = er.dataset.errrep === 'pending' ? pending : dataset; if (ds) { const cur = resultList.find(r => r.id === currentId);
+      errorReport(ds, er.dataset.errrep === 'pending' ? (ds.files || []).map(f => f.name).join(', ') || 'Upload' : (cur ? cur.title : 'Result set')); } return; }
     const sg = e.target.closest('[data-seg]');
     if (sg) { const [v, k, val] = sg.dataset.seg.split('|'); U(v)[k] = val; render(); return; }
     const t = e.target.closest('[data-view],[data-go],[data-sort],[data-row],[data-export],[data-close],[data-close-sub],[data-act]');

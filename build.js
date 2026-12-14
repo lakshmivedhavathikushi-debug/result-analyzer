@@ -4,7 +4,7 @@ const fs = require('fs'), path = require('path'), crypto = require('crypto');
 const d = __dirname, out = path.join(d, 'public'), js = path.join(out, 'js');
 fs.mkdirSync(js, { recursive: true });
 let html = fs.readFileSync(path.join(d, 'src/template.html'), 'utf8');
-for (const f of ['lib/pdf.min.js', 'lib/pdf.worker.min.js', 'lib/xlsx.full.min.js', 'src/parser.js', 'src/analysis.js', 'src/app.js']) {
+for (const f of ['lib/pdf.min.js', 'lib/pdf.worker.min.js', 'lib/xlsx.full.min.js', 'src/parser.js', 'src/analysis.js', 'src/xlsxstyle.js', 'src/app.js']) {
   const name = path.basename(f), buf = fs.readFileSync(path.join(d, f));
   fs.writeFileSync(path.join(js, name), buf);
   const v = crypto.createHash('sha256').update(buf).digest('hex').slice(0, 10);

@@ -10,6 +10,10 @@ A web app for analysing exam result sheets (PDF or Excel). Staff sign in with th
 
 ## Start it
 
+**Quickest (Mac):** double-click **Run Result Analyzer** on the Desktop. It runs `npm run dev` (rebuilds the app, then starts the server) and opens http://localhost:3000 when it's ready. Keep the Terminal window open; close it to stop. Double-clicking again while it runs just opens the browser.
+
+From a terminal in this folder: `npm run dev` (rebuild + start) or `npm start` (start only).
+
 | On | Do this |
 |---|---|
 | Windows | Double-click **`start-windows.bat`** |

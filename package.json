@@ -1,0 +1,14 @@
+{
+  "name": "result-analyzer",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Result analysis web app (no dependencies; needs Node.js 22.13 or newer)",
+  "scripts": {
+    "dev": "node build.js && node server/server.js --port=3000 --host=0.0.0.0",
+    "start": "node server/server.js --port=3000 --host=0.0.0.0",
+    "build": "node build.js",
+    "build:pages": "node build-pages.js",
+    "reset-admin": "node server/reset-admin.js"
+  },
+  "engines": { "node": ">=22.13" }
+}

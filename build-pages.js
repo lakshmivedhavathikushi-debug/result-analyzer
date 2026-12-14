@@ -27,6 +27,7 @@ const scripts = {
   'xlsx.full.min.js': read('lib/xlsx.full.min.js'),
   'parser.js': read('src/parser.js'),
   'analysis.js': read('src/analysis.js'),
+  'xlsxstyle.js': read('src/xlsxstyle.js'),
   'app.js': read('pages/local-api.js') + '\n' + app,
 };
 const inline = code => '<script>\n' + code.replace(/<\/script/gi, '<\\/script') + '\n</script>';

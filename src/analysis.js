@@ -23,6 +23,7 @@
 
   function analyze(dataset, subjectMaster, rules) {
     rules = Object.assign({}, DEFAULT_RULES, rules || {});
+    const fixTotals = dataset.totalPolicy === 'calc';   // only when someone chose "Apply corrections": otherwise nothing is changed
     subjectMaster = subjectMaster || {};
     const issues = (dataset.issues || []).slice();
     const students = [];
@@ -40,20 +41,26 @@
     const seen = new Map();
     for (const s of dataset.students) {
       const key = s.usn || ('#' + s.sno);
-      if (seen.has(key)) issues.push({ type: 'warn', usn: s.usn, msg: `Student appears more than once (S.No ${seen.get(key)} and ${s.sno}). Both kept.` });
+      if (seen.has(key)) issues.push({ type: 'warn', kind: 'dup', field: 'usn', usn: s.usn, msg: `Student appears more than once (S.No ${seen.get(key)} and ${s.sno}). Both kept.` });
       else seen.set(key, s.sno);
     }
 
     for (const s of dataset.students) {
       const st = { sno: s.sno, usn: s.usn || '', name: s.name || '', marks: [], sheetSgpa: s.sgpa, sheetGrade: s.grade, totalCP: s.totalCP, file: s.file || '' };
-      if (!s.usn) issues.push({ type: 'error', usn: '', msg: `S.No ${s.sno}: USN not found` });
-      if (!s.name) issues.push({ type: 'warn', usn: s.usn, msg: `Name not found` });
+      if (!s.usn) issues.push({ type: 'error', kind: 'usn', field: 'usn', usn: '', msg: `S.No ${s.sno}: USN not found` });
+      if (!s.name) issues.push({ type: 'warn', kind: 'name', field: 'name', usn: s.usn, msg: `Name not found` });
       for (const code of s.order) {
         const d = s.subjects[code] || {};
         const S = subj(code);
         const ciaMax = S.ciaMax, seeMax = S.seeMax, max = ciaMax + seeMax;
         const m = { code, cia: d.cia, see: d.see, total: d.total, gp: d.gp, cr: d.cr, cp: d.cp, flag: d.seeFlag || d.ciaFlag || d.totalFlag || d.gpFlag || null };
         if (m.total == null && m.cia != null) m.total = m.cia + (m.see || 0);
+        // Printed total that does not equal CIA + SEE: by default trust CIA + SEE and recalculate everything that depends on the total
+        let fixed = null;
+        if (m.cia != null && m.see != null && m.total != null && Math.abs(m.cia + m.see - m.total) > 0.01) {
+          if (fixTotals) { fixed = { total: m.total, gp: m.gp, cp: m.cp }; m.total = r2(m.cia + m.see); st.fixed = (st.fixed || 0) + 1; }
+          else issues.push({ type: 'error', kind: 'total', field: 'total', usn: st.usn, code, msg: `Total in the file is ${m.total}, but CIA ${m.cia} + SEE ${m.see} = ${r2(m.cia + m.see)}. Not changed - the file's total is used.` });
+        }
         if (m.cr != null && S.credits == null) S.credits = m.cr;
         // status by the rules
         let status;
@@ -64,19 +71,22 @@
         else if (m.see < seeMax * rules.seeMinPct / 100 - 1e-9) status = 'SEE';
         else status = 'PASS';
         // cross-checks against what the sheet printed
-        const who = `${st.usn} ${code}`;
-        if (m.cia != null && m.see != null && m.total != null && Math.abs(m.cia + m.see - m.total) > 0.01)
-          issues.push({ type: 'warn', usn: st.usn, code, msg: `CIA ${m.cia} + SEE ${m.see} ≠ Total ${m.total}` });
-        if (m.cia != null && m.cia > ciaMax) issues.push({ type: 'warn', usn: st.usn, code, msg: `CIA ${m.cia} is above max ${ciaMax} - set the subject's max marks in Subjects` });
-        if (m.see != null && m.see > seeMax) issues.push({ type: 'warn', usn: st.usn, code, msg: `SEE ${m.see} is above max ${seeMax} - set the subject's max marks in Subjects` });
-        if (m.gp != null) {
-          if (status === 'PASS' && m.gp === 0) { issues.push({ type: 'warn', usn: st.usn, code, msg: `Rules say pass, but sheet gives grade point 0 - counted as fail` }); status = 'SHEET'; }
-          else if (status !== 'PASS' && m.gp > 0) issues.push({ type: 'warn', usn: st.usn, code, msg: `Rules say ${REASON[status]}, but sheet gives grade point ${m.gp}` });
+        if (m.cia != null && m.cia > ciaMax) issues.push({ type: 'warn', kind: 'max', field: 'cia', usn: st.usn, code, msg: `CIA ${m.cia} is above max ${ciaMax} - set the subject's max marks in Subjects` });
+        if (m.see != null && m.see > seeMax) issues.push({ type: 'warn', kind: 'max', field: 'see', usn: st.usn, code, msg: `SEE ${m.see} is above max ${seeMax} - set the subject's max marks in Subjects` });
+        if (fixed) {
+          m.gp = status === 'PASS' ? gpFromTotal(m.total, max) : 0;
+          if (m.cr != null) m.cp = r2(m.gp * m.cr);
+          m.fixed = fixed;
+          issues.push({ type: 'fix', kind: 'total', fields: ['total', 'gp', 'cp'], usn: st.usn, code, msg: `Total on sheet ${fixed.total}, but CIA ${m.cia} + SEE ${m.see} = ${m.total}. Used ${m.total}` +
+            (fixed.gp != null && fixed.gp !== m.gp ? `; grade point ${fixed.gp} → ${m.gp}` : '') + (fixed.cp != null && fixed.cp !== m.cp ? `; credit points ${fixed.cp} → ${m.cp}` : '') + '.' });
+        } else if (m.gp != null) {
+          if (status === 'PASS' && m.gp === 0) { issues.push({ type: 'warn', kind: 'sheetfail', field: 'gp', usn: st.usn, code, msg: `Rules say pass, but sheet gives grade point 0 - counted as fail` }); status = 'SHEET'; }
+          else if (status !== 'PASS' && m.gp > 0) issues.push({ type: 'warn', kind: 'sheetpass', field: 'gp', usn: st.usn, code, msg: `Rules say ${REASON[status]}, but sheet gives grade point ${m.gp}` });
           else if (status === 'PASS' && m.total != null && Math.abs(gpFromTotal(m.total, max) - m.gp) > 0.01)
-            issues.push({ type: 'warn', usn: st.usn, code, msg: `Grade point on sheet ${m.gp}, expected ${gpFromTotal(m.total, max)} from total ${m.total}` });
+            issues.push({ type: 'warn', kind: 'gp', field: 'gp', usn: st.usn, code, msg: `Grade point on sheet ${m.gp}, expected ${gpFromTotal(m.total, max)} from total ${m.total}` });
         }
-        if (m.gp != null && m.cr != null && m.cp != null && Math.abs(m.gp * m.cr - m.cp) > 0.01)
-          issues.push({ type: 'warn', usn: st.usn, code, msg: `Credit points ${m.cp} ≠ ${m.gp} × ${m.cr}` });
+        if (!fixed && m.gp != null && m.cr != null && m.cp != null && Math.abs(m.gp * m.cr - m.cp) > 0.01)
+          issues.push({ type: 'warn', kind: 'cp', field: 'cp', usn: st.usn, code, msg: `Credit points ${m.cp} ≠ ${m.gp} × ${m.cr}` });
         if (status === 'SEE' && m.cia != null && m.see != null && m.cia >= ciaMax * rules.ciaMinPct / 100 && m.see == null) {}
         m.status = status; m.pass = status === 'PASS';
         m.gpCalc = m.pass && m.total != null ? gpFromTotal(m.total, max) : 0;
@@ -92,19 +102,27 @@
       st.credits = credits;
       st.sgpaCalc = credits ? r2(cp / credits) : null;
       const sheetS = parseFloat(st.sheetSgpa);
-      st.sgpa = st.pass ? (!isNaN(sheetS) ? sheetS : st.sgpaCalc) : null;
-      st.grade = st.pass ? (st.sheetGrade && st.sheetGrade !== '-' ? st.sheetGrade : sgpaGrade(st.sgpa)) : 'F';
+      if (st.fixed) {   // the sheet's SGPA, grade and total credit points were worked out from the wrong total(s): recalculate
+        const oldG = st.sheetGrade;
+        st.sgpa = st.pass ? st.sgpaCalc : null;
+        st.grade = st.pass ? sgpaGrade(st.sgpa) : 'F';
+        if (st.pass && (!isNaN(sheetS) || oldG)) issues.push({ type: 'fix', kind: 'sgpafix', fields: ['sgpa', 'grade', 'totalCP'], usn: st.usn,
+          msg: `${st.fixed} total(s) corrected, so SGPA and grade were recalculated: SGPA ${isNaN(sheetS) ? '–' : sheetS} → ${st.sgpa}` + (oldG && oldG !== '-' && oldG !== st.grade ? `, grade ${oldG} → ${st.grade}` : '') + '.' });
+      } else {
+        st.sgpa = st.pass ? (!isNaN(sheetS) ? sheetS : st.sgpaCalc) : null;
+        st.grade = st.pass ? (st.sheetGrade && st.sheetGrade !== '-' ? st.sheetGrade : sgpaGrade(st.sgpa)) : 'F';
+      }
       const totObt = st.marks.reduce((a, m) => a + (m.total || 0), 0), totMax = st.marks.reduce((a, m) => a + m.max, 0);
       st.totalMarks = totObt; st.maxMarks = totMax; st.pct = totMax ? r2(totObt / totMax * 100) : null;
       st.classDesc = st.pass ? pctClass(st.pct) : 'Fail / Re-appear';
-      if (st.pass && !isNaN(sheetS) && st.sgpaCalc != null && Math.abs(Math.floor(st.sgpaCalc * 100) / 100 - sheetS) > 0.011 && Math.abs(st.sgpaCalc - sheetS) > 0.011)
-        issues.push({ type: 'warn', usn: st.usn, msg: `SGPA on sheet ${sheetS}, recalculated ${st.sgpaCalc}` });
-      if (st.pass && st.sheetGrade && st.sheetGrade !== '-' && sgpaGrade(st.sgpa) !== st.sheetGrade)
-        issues.push({ type: 'warn', usn: st.usn, msg: `Grade on sheet ${st.sheetGrade}, SGPA ${st.sgpa} gives ${sgpaGrade(st.sgpa)}` });
-      if (!st.pass && !isNaN(sheetS)) issues.push({ type: 'warn', usn: st.usn, msg: `Has ${st.failCount} failed subject(s) but sheet shows SGPA ${sheetS}` });
-      if (st.totalCP != null) {
+      if (!st.fixed && st.pass && !isNaN(sheetS) && st.sgpaCalc != null && Math.abs(Math.floor(st.sgpaCalc * 100) / 100 - sheetS) > 0.011 && Math.abs(st.sgpaCalc - sheetS) > 0.011)
+        issues.push({ type: 'warn', kind: 'sgpa', field: 'sgpa', usn: st.usn, msg: `SGPA on sheet ${sheetS}, recalculated ${st.sgpaCalc}` });
+      if (!st.fixed && st.pass && st.sheetGrade && st.sheetGrade !== '-' && sgpaGrade(st.sgpa) !== st.sheetGrade)
+        issues.push({ type: 'warn', kind: 'grade', field: 'grade', usn: st.usn, msg: `Grade on sheet ${st.sheetGrade}, SGPA ${st.sgpa} gives ${sgpaGrade(st.sgpa)}` });
+      if (!st.pass && !isNaN(sheetS)) issues.push({ type: 'warn', kind: 'sgpafail', field: 'sgpa', usn: st.usn, msg: `Has ${st.failCount} failed subject(s) but sheet shows SGPA ${sheetS}` });
+      if (st.totalCP != null && !st.fixed) {
         const sumCP = st.marks.reduce((a, m) => a + (m.cp || 0), 0);
-        if (Math.abs(sumCP - st.totalCP) > 0.01) issues.push({ type: 'warn', usn: st.usn, msg: `Total credit points on sheet ${st.totalCP}, sum of subjects ${sumCP}` });
+        if (Math.abs(sumCP - st.totalCP) > 0.01) issues.push({ type: 'warn', kind: 'totalcp', field: 'totalCP', usn: st.usn, msg: `Total credit points on sheet ${st.totalCP}, sum of subjects ${sumCP}` });
       }
       students.push(st);
     }
@@ -157,10 +175,10 @@
     const missing = [];
     for (const s of students) for (const m of s.marks) {
       const lacks = ['cia', 'total'].filter(k => m[k] == null);
-      if (lacks.length) missing.push(`${s.usn} ${m.code}: no ${lacks.join(', ').toUpperCase()}`);
+      if (lacks.length) missing.push({ usn: s.usn, code: m.code, fields: lacks, msg: `No ${lacks.join(', ').toUpperCase()} found for this subject` });
     }
-    if (gaps.length) issues.unshift({ type: 'error', msg: `Serial numbers missing from the file: ${gaps.join(', ')}` });
-    for (const x of missing) issues.push({ type: 'warn', msg: x });
+    if (gaps.length) issues.unshift({ type: 'error', kind: 'gaps', msg: `Serial numbers missing from the file: ${gaps.join(', ')}` });
+    for (const x of missing) issues.push(Object.assign({ type: 'error', kind: 'missing' }, x));
 
     return { students, subjects, issues, rules, meta: dataset.meta || {}, files: dataset.files || [],
       completeness: { students: N, entries, maxSno, gaps, missing: missing.length, pages: dataset.pages || null } };

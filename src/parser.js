@@ -51,8 +51,13 @@
     const g = (re) => { const r = text.match(re); return r ? r[1].trim() : ''; };
     m.institution = g(/^(.*INSTITUTE.*)$/im);
     m.program = g(/Program\s*:?\s*:\s*([A-Z .]+)/i) || g(/Program\s*:?\s*([A-Z .]+)/i);
-    m.semester = g(/Semester\s*:?\s*:?\s*(\w+)/i);
-    m.examYear = g(/Examination\s*Year\s*:?\s*([A-Z0-9 \-]+)/i);
+    // semester: "Semester : 3", "Semester III" or "III SEMESTER"; only numbers / roman numerals count
+    const ROMAN = { I: 1, II: 2, III: 3, IV: 4, V: 5, VI: 6, VII: 7, VIII: 8, IX: 9, X: 10 };
+    const sem = g(/Semester\s*:?\s*:?\s*(\d{1,2}|[IVX]{1,4})\b/i) || g(/\b(\d{1,2}|[IVX]{1,4})(?:st|nd|rd|th)?\s+Sem(?:ester)?\b/i);
+    m.semester = ROMAN[sem.toUpperCase()] ? String(ROMAN[sem.toUpperCase()]) : sem;
+    if (!m.program) m.program = g(/\b(MBA|BBA|MCA|BCA|B\.?\s?COM|M\.?\s?COM|PGDM)\b/i).toUpperCase();
+    const MON = '(?:JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)[A-Z]*';
+    m.examYear = g(/Examination\s*Year\s*:?\s*([A-Z0-9 \-]+)/i) || g(new RegExp('\\b(' + MON + '\\s*[-–]\\s*' + MON + '\\s*\\d{4})', 'i'));
     m.examType = g(/\(\s*([^)]*EXAM[^)]*)\)/i);
     return m;
   }
@@ -136,7 +141,7 @@
           if (!best || bd > spacing * 0.55) continue;
           const cell = cur.subjects[best.code];
           if (NUM_RE.test(s)) {
-            if (cell[lab] != null) issues.push({ type: 'warn', usn: cur.usn, code: best.code, msg: `Two values found for ${lab.toUpperCase()} (${cell[lab]} and ${s}) - kept the first` });
+            if (cell[lab] != null) issues.push({ type: 'warn', kind: 'twovalues', field: lab, usn: cur.usn, code: best.code, msg: `Two values found for ${lab.toUpperCase()} (${cell[lab]} and ${s}) - kept the first` });
             else cell[lab] = parseFloat(s);
           } else if (ABSENT_RE.test(s)) {
             cell[lab + 'Flag'] = s.toUpperCase();
@@ -233,8 +238,76 @@
     return { students, issues: [], meta: {}, layout: 'wide' };
   }
 
+  /* ---------- Repeating subject groups in each row (Excel) ----------
+   * Header:  Sl.No | Register No | NAME | SUB1 | CIA | SEE | TOTAL | Grade Point | Credits | Credit Points | SUB2 | CIA | ... | SGPA | GRADE
+   * Rows:    1     | P18FW...    | NAME | 23MBA231 | 31 | 20 | 51 | 5.5 | 3 | 16.5 | 23MBA431 | ...
+   * The subject code is a value in the row, so each student can have a different subject in each group. */
+  const SUBCOL = /^(sub(ject)?\s*-?\s*\d+|sub(ject)?\s*code\s*\d*|course\s*code\s*\d*|paper\s*\d+|code\s*\d*)$/i;
+  const PER_SUBJECT = ['cia', 'see', 'total', 'gp', 'cr', 'cp'];
+  const TOTALCP = /^total\s*credit\s*points?$/i;
+  function groupHeader(rows) {
+    for (let hr = 0; hr < Math.min(rows.length, 25); hr++) {
+      const row = rows[hr].map(norm);
+      const ciaN = row.filter(v => H.cia.test(v)).length, subN = row.filter(v => SUBCOL.test(v)).length;
+      if (ciaN < 2 && subN < 2) continue;
+      // data rows below must carry the subject codes as values
+      const data = rows.slice(hr + 1, hr + 8).filter(r => r.filter(v => CODE_RE.test(norm(v).toUpperCase())).length >= 2);
+      if (data.length) return hr;
+    }
+    return -1;
+  }
+  function headKey(v) {
+    if (TOTALCP.test(v)) return 'totalCP';
+    for (const k of ['usn', 'name', 'sno', 'sgpa']) if (H[k].test(v)) return k;
+    for (const k of PER_SUBJECT) if (H[k].test(v)) return k;
+    if (H.grade.test(v)) return 'grade';
+    return null;
+  }
+  function parseGroups(rows, hr) {
+    const head = rows[hr].map(norm), keys = head.map(headKey), issues = [];
+    const first = k => keys.indexOf(k), last = k => keys.lastIndexOf(k);
+    let usnCol = first('usn');
+    if (usnCol < 0) {   // no USN heading: use the column whose values look like USNs
+      const width = Math.max(...rows.slice(hr + 1, hr + 20).map(r => r.length));
+      let best = 0;
+      for (let c = 0; c < width; c++) { const n = rows.slice(hr + 1, hr + 20).filter(r => USN_RE.test(norm(r[c]).toUpperCase()) && /\d{3,}/.test(norm(r[c]))).length; if (n > best) { best = n; usnCol = c; } }
+    }
+    const nameCol = first('name'), snoCol = first('sno'), sgpaCol = last('sgpa'), totalCPCol = last('totalCP');
+    const students = [];
+    for (let r = hr + 1; r < rows.length; r++) {
+      const row = rows[r], usn = norm(row[usnCol]).toUpperCase();
+      if (!usn || !/\d/.test(usn) || !USN_RE.test(usn)) continue;
+      const codeCols = [];
+      row.forEach((v, c) => { if (c !== usnCol && CODE_RE.test(norm(v).toUpperCase())) codeCols.push(c); });
+      if (!codeCols.length) continue;
+      const lastCode = codeCols[codeCols.length - 1];
+      const st = { usn, name: nameCol >= 0 ? norm(row[nameCol]) : '', sno: snoCol >= 0 ? numOrNull(row[snoCol]) : null, subjects: {}, order: [], sgpa: null, grade: null };
+      codeCols.forEach((c, i) => {
+        const code = norm(row[c]).toUpperCase(), end = i + 1 < codeCols.length ? codeCols[i + 1] : row.length;
+        if (st.subjects[code]) { issues.push({ type: 'warn', kind: 'twice', field: 'code', usn, code, msg: 'Subject appears twice in the row - kept the first' }); return; }
+        const cell = st.subjects[code] = {}; st.order.push(code);
+        for (let j = c + 1; j < end; j++) {
+          const k = keys[j];
+          if (!PER_SUBJECT.includes(k)) { if (j > lastCode) break; continue; }   // after the last group: stop at the first non-subject column
+          if (cell[k] != null || cell[k + 'Flag']) continue;
+          setVal(cell, k, row[j]);
+        }
+      });
+      // student totals sit after the last group
+      const after = c => c > lastCode;
+      if (sgpaCol >= 0 && after(sgpaCol)) { const v = norm(row[sgpaCol]); st.sgpa = NUM_RE.test(v) ? v : null; }
+      const gradeCol = keys.map((k, i) => (k === 'grade' && after(i) ? i : -1)).filter(i => i >= 0).pop();
+      if (gradeCol != null) { const v = norm(row[gradeCol]); st.grade = v && v !== '-' ? v : null; }
+      if (totalCPCol >= 0 && after(totalCPCol)) st.totalCP = numOrNull(row[totalCPCol]);
+      students.push(st);
+    }
+    return { students, issues, meta: {}, layout: 'groups' };
+  }
+
   function parseRows(rows, sheetName) {
     rows = rows.map(r => (r || []).map(v => (v == null ? '' : v)));
+    const gh = groupHeader(rows);
+    if (gh >= 0) return parseGroups(rows, gh);
     // a header row with subject codes that repeats for every student = result-sheet (block) layout
     const codeRows = rows.filter(r => r.filter(v => CODE_RE.test(norm(v).toUpperCase())).length >= 2).length;
     if (codeRows > 1) return gridBlocks(rows);

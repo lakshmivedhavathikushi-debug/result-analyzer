@@ -275,6 +275,12 @@ html[data-theme=light] .pseg.avg{background:linear-gradient(90deg,rgba(120,135,1
 html[data-theme=light] .ring circle:first-child{stroke:rgba(20,40,80,.07)}
 html[data-theme=light] .authbox input,html[data-theme=light] .pwform input{background:#fff}
 @media print{#btnTheme{display:none}}
+.ic.fix{background:var(--accent)}
+.check .why{font-size:12.5px;color:var(--text-2);margin-top:4px;line-height:1.5;max-width:1000px}
+.check .why b{color:var(--text)}
+label.ack{display:flex;gap:9px;align-items:flex-start;margin-top:14px;padding:11px 14px;border-radius:12px;border:1px solid rgba(61,139,255,.35);background:var(--accent-soft);font-size:13.5px;cursor:pointer}
+label.ack input{margin-top:3px}
+.grid.g3 .scard{margin-bottom:0}
 </style>
 </head>
 <body class="locked">
@@ -302,6 +308,7 @@ html[data-theme=light] .authbox input,html[data-theme=light] .pwform input{backg
 <script src="js/xlsx.full.min.js"></script>
 <script src="js/parser.js"></script>
 <script src="js/analysis.js"></script>
+<script src="js/xlsxstyle.js"></script>
 <script src="js/app.js"></script>
 </body>
 </html>
