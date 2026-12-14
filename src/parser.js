@@ -175,6 +175,15 @@
     subname: /^(subject|course|paper)(\s*name|\s*title)?$/i,
   };
   const norm = v => (v == null ? '' : String(v).trim().replace(/\s+/g, ' '));
+  // student details that are not marks (often only in the office's Excel, never in the result PDF)
+  const PROFILE = {
+    section: /^(sec|section|div|division|class\s*section)\.?$/i,
+    seat: /^(seat\s*type|seat\s*category|quota|admission\s*(type|quota|category|through|mode)|admitted\s*through|mode\s*of\s*admission)$/i,
+    gender: /^(gender|sex)$/i,
+    ug: /^(ug|ug\s*(degree|course|programme|program)|.*equivalent\s*course.*|graduation(\s*(degree|course|type))?|qualifying\s*(degree|exam)|previous\s*(degree|qualification)|ug\s*background|degree)$/i,
+  };
+  const profileCols = head => { const m = {}; head.forEach((v, i) => { const t = norm(v); for (const k in PROFILE) if (m[k] == null && PROFILE[k].test(t)) m[k] = i; }); return m; };
+  const readProfile = (st, row, pc) => { for (const k in pc) { const v = norm(row[pc[k]]); if (v && v !== '-') st[k] = k === 'section' ? v.toUpperCase() : v; } return st; };
   const numOrNull = v => { const s = norm(v); return NUM_RE.test(s) ? parseFloat(s) : null; };
 
   function setVal(cell, key, raw) {
@@ -186,12 +195,12 @@
 
   // rows: array of arrays of cell values
   function parseLong(rows, hr, map) {
-    const by = new Map(); const order = [];
+    const by = new Map(); const order = [], pc = profileCols(rows[hr]);
     for (let r = hr + 1; r < rows.length; r++) {
       const row = rows[r]; const usn = norm(row[map.usn]); const code = norm(row[map.code]).toUpperCase();
       if (!usn || !code) continue;
       if (!by.has(usn)) { by.set(usn, { usn, name: norm(row[map.name]), sno: numOrNull(row[map.sno]), subjects: {}, order: [], sgpa: null, grade: null }); order.push(usn); }
-      const st = by.get(usn);
+      const st = by.get(usn); readProfile(st, row, pc);
       if (!st.subjects[code]) { st.subjects[code] = {}; st.order.push(code); }
       const c = st.subjects[code];
       for (const k of ['cia', 'see', 'total', 'gp', 'cr', 'cp']) if (map[k] != null) setVal(c, k, row[map[k]]);
@@ -218,12 +227,13 @@
       if (lastCode && lab) colInfo.push({ c, code: lastCode, lab });
       if (!m && !lab && top && Object.values(map).includes(c)) lastCode = null;
     }
-    const students = [];
+    const students = [], pc = profileCols(rows[hr]);
     for (let r = Math.max(hr, sub) + 1; r < rows.length; r++) {
       const row = rows[r]; const usn = norm(row[map.usn]);
       if (!usn || !/\d/.test(usn)) continue;
       const st = { usn, name: norm(row[map.name]), sno: numOrNull(row[map.sno]), subjects: {}, order: [],
                    sgpa: map.sgpa != null ? norm(row[map.sgpa]) || null : null, grade: map.grade != null ? norm(row[map.grade]) || null : null };
+      readProfile(st, row, pc);
       for (const ci of colInfo) {
         if (!st.subjects[ci.code]) { st.subjects[ci.code] = {}; st.order.push(ci.code); }
         setVal(st.subjects[ci.code], ci.lab, row[ci.c]);
@@ -272,7 +282,7 @@
       let best = 0;
       for (let c = 0; c < width; c++) { const n = rows.slice(hr + 1, hr + 20).filter(r => USN_RE.test(norm(r[c]).toUpperCase()) && /\d{3,}/.test(norm(r[c]))).length; if (n > best) { best = n; usnCol = c; } }
     }
-    const nameCol = first('name'), snoCol = first('sno'), sgpaCol = last('sgpa'), totalCPCol = last('totalCP');
+    const nameCol = first('name'), snoCol = first('sno'), sgpaCol = last('sgpa'), totalCPCol = last('totalCP'), pc = profileCols(rows[hr]);
     const students = [];
     for (let r = hr + 1; r < rows.length; r++) {
       const row = rows[r], usn = norm(row[usnCol]).toUpperCase();
@@ -281,7 +291,7 @@
       row.forEach((v, c) => { if (c !== usnCol && CODE_RE.test(norm(v).toUpperCase())) codeCols.push(c); });
       if (!codeCols.length) continue;
       const lastCode = codeCols[codeCols.length - 1];
-      const st = { usn, name: nameCol >= 0 ? norm(row[nameCol]) : '', sno: snoCol >= 0 ? numOrNull(row[snoCol]) : null, subjects: {}, order: [], sgpa: null, grade: null };
+      const st = readProfile({ usn, name: nameCol >= 0 ? norm(row[nameCol]) : '', sno: snoCol >= 0 ? numOrNull(row[snoCol]) : null, subjects: {}, order: [], sgpa: null, grade: null }, row, pc);
       codeCols.forEach((c, i) => {
         const code = norm(row[c]).toUpperCase(), end = i + 1 < codeCols.length ? codeCols[i + 1] : row.length;
         if (st.subjects[code]) { issues.push({ type: 'warn', kind: 'twice', field: 'code', usn, code, msg: 'Subject appears twice in the row - kept the first' }); return; }
@@ -377,6 +387,6 @@
     return [s];
   }
 
-  root.RAParser = { parseBlocks, parseRows, pdfTokens, CODE_RE };
+  root.RAParser = { parseBlocks, parseRows, pdfTokens, CODE_RE, PROFILE_KEYS: Object.keys(PROFILE) };
   if (typeof module !== 'undefined') module.exports = root.RAParser;
 })(typeof window !== 'undefined' ? window : globalThis);

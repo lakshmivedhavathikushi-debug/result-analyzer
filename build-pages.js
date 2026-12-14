@@ -28,6 +28,7 @@ const scripts = {
   'parser.js': read('src/parser.js'),
   'analysis.js': read('src/analysis.js'),
   'xlsxstyle.js': read('src/xlsxstyle.js'),
+  'workbook.js': read('src/workbook.js'),
   'app.js': read('pages/local-api.js') + '\n' + app,
 };
 const inline = code => '<script>\n' + code.replace(/<\/script/gi, '<\\/script') + '\n</script>';

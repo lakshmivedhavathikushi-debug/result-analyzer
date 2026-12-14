@@ -71,7 +71,7 @@
   let toastTimer = null;
   function toast(msg, kind) {
     const t = $('#toast'); t.textContent = msg; t.className = 'on ' + (kind || '');
-    clearTimeout(toastTimer); toastTimer = setTimeout(() => t.className = '', kind === 'bad' ? 6000 : 2500);
+    clearTimeout(toastTimer); toastTimer = setTimeout(() => t.className = '', kind === 'bad' || kind === 'warn' ? 8000 : 2500);
   }
   function showErr(e) { console.error(e); toast(e && e.message ? e.message : String(e), 'bad'); }
   const when = s => { if (!s) return '–'; const d = new Date(String(s).replace(' ', 'T') + 'Z'); return isNaN(d) ? s : d.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }); };
@@ -209,8 +209,9 @@
     XLSX.writeFile(wb, `${fileStem()} - ${t.opts.sheet || id}.xlsx`);
   }
   function fileStem() {
-    const m = R && R.meta || {};
-    return ['Result Analysis', m.program, m.semester ? 'Sem ' + m.semester : '', m.examYear].filter(Boolean).join(' ').replace(/[\\/:*?"<>|]/g, '-');
+    const m = R && R.meta || {}, cur = resultList.find(r => r.id === currentId);
+    const parts = [m.program, m.semester ? 'Sem ' + m.semester : '', m.examYear].filter(Boolean);
+    return ['Result Analysis', ...(parts.length ? parts : [cur ? cur.title : ''])].filter(Boolean).join(' ').replace(/[\\/:*?"<>|]/g, '-').slice(0, 120);
   }
 
   // filter controls
@@ -281,6 +282,8 @@
   // ---------- extraction report (shared by Upload preview and Data check) ----------
   // What each kind of note means, why it happens and what the app did about it
   const ISSUE_INFO = {
+    profile: { title: 'Student details missing (section, seat type, gender, UG course)', why: 'These details are not in result PDFs and are often left out of the Excel. They are needed for the Faculty-wise (section), Top 15 and group sheets of the analysis workbook.',
+      warn: 'Nothing is blocked: results are analysed and saved as normal, and the missing details show as “Not given” (highlighted) in the workbook. To fill them, add the columns Section, Seat Type, Gender and UG Equivalent Course Type to the Excel (one row per student) and upload it again.' },
     total: { title: 'Total does not equal CIA + SEE', why: 'The Total printed in the file is different from CIA + SEE. This usually means a wrong formula or a typing mistake in that column of the file.',
       fix: '“Apply corrections” was chosen: the app used CIA + SEE as the total and recalculated the grade point and credit points from the handbook rules. Check them in the error report (green cells).',
       error: 'Nothing has been changed: the totals in the file are used as they are. Download the error report to see every wrong cell in red, and what a correction would change in green, then choose below.' },
@@ -308,8 +311,8 @@
     const g = {};
     for (const i of X.issues) {
       const k = (i.kind || 'other') + '|' + i.type;
-      const x = g[k] = g[k] || { kind: i.kind || 'other', type: i.type, n: 0, usns: new Set(), codes: new Set(), sample: i };
-      x.n++; if (i.usn) x.usns.add(i.usn); if (i.code) x.codes.add(i.code);
+      const x = g[k] = g[k] || { kind: i.kind || 'other', type: i.type, n: 0, usns: new Set(), codes: new Set(), sample: i, msgs: [] };
+      x.n++; if (x.msgs.length < 6) x.msgs.push(i.msg); if (i.usn) x.usns.add(i.usn); if (i.code) x.codes.add(i.code);
     }
     return Object.values(g).sort((a, b) => KIND_ORDER[a.type] - KIND_ORDER[b.type] || b.n - a.n);
   }
@@ -323,9 +326,9 @@
       ${c.maxSno ? ok(c.gaps.length ? false : true, c.gaps.length ? `Serial numbers missing: ${c.gaps.join(', ')} <div class="why">${ISSUE_INFO.gaps.why} ${ISSUE_INFO.gaps.error}</div>` : `Serial numbers 1 – ${c.maxSno} all present, none skipped`) : ok(true, 'No serial-number column in this file – each USN counted once')}
       ${ok(c.missing ? false : true, c.missing ? `${c.missing} entries have a missing CIA or Total <div class="why">${ISSUE_INFO.missing.why} ${ISSUE_INFO.missing.error}</div>` : 'Every subject entry has its CIA and Total (blank SEE = absent)')}
       ${groups.length ? groups.map(x => { const info = ISSUE_INFO[x.kind] || {};
-        const codes = [...x.codes].sort(), who = `${x.usns.size} student${x.usns.size === 1 ? '' : 's'}` + (codes.length ? ` · subject${codes.length === 1 ? '' : 's'} ${codes.slice(0, 8).join(', ')}${codes.length > 8 ? ` +${codes.length - 8} more` : ''}` : '');
+        const codes = [...x.codes].sort(), who = !x.usns.size && !codes.length ? 'whole file' : `${x.usns.size} student${x.usns.size === 1 ? '' : 's'}` + (codes.length ? ` · subject${codes.length === 1 ? '' : 's'} ${codes.slice(0, 8).join(', ')}${codes.length > 8 ? ` +${codes.length - 8} more` : ''}` : '');
         return ok(x.type === 'error' ? false : x.type === 'fix' ? 'fix' : 'warn', `<b>${x.n} × ${esc(info.title || 'Other note')}</b> <span class="muted">(${esc(who)})</span>
-          <div class="why"><b>Why:</b> ${esc(info.why || x.sample.msg)}${info[x.type] ? ` <b>${x.type === 'fix' ? 'What the app did:' : 'What happens:'}</b> ${esc(info[x.type])}` : ''}<br><span class="muted">Example: ${esc(x.sample.usn || '')} ${esc(x.sample.code || '')} – ${esc(x.sample.msg)}</span></div>`); }).join('')
+          <div class="why"><b>Why:</b> ${esc(info.why || x.sample.msg)}${info[x.type] ? ` <b>${x.type === 'fix' ? 'What the app did:' : 'What happens:'}</b> ${esc(info[x.type])}` : ''}<br><span class="muted">${!x.usns.size ? x.msgs.map(esc).join('<br>') : `Example: ${esc(x.sample.usn || '')} ${esc(x.sample.code || '')} – ${esc(x.sample.msg)}`}</span></div>`); }).join('')
         : ok(true, 'Every printed Total, Grade Point, Credit Point, SGPA and Grade matches the pass rules (CIA ≥ ' + rules.ciaMinPct + '%, SEE ≥ ' + rules.seeMinPct + '%)')}`;
   }
   function issuesTable(X, id) {
@@ -338,7 +341,7 @@
   V.check = function () {
     const cur = resultList.find(r => r.id === currentId);
     let h = `<h2>Data check</h2><p class="sub">${cur ? `${esc(cur.title)} · uploaded by ${esc(cur.uploadedBy || '–')} on ${when(cur.uploadedAt)}` : ''}</p>
-      <div class="card"><div class="cardh"><h3>Extraction report</h3><button class="btn" data-errrep="current">⬇ Download error report (Excel)</button></div>${report(R)}
+      <div class="card"><div class="cardh"><h3>Extraction report</h3><span style="display:flex;gap:8px"><button class="btn primary" data-dlwb>⬇ Download analysis workbook</button><button class="btn" data-errrep="current">⬇ Download error report (Excel)</button></span></div>${report(R)}
       ${dataset && dataset.totalPolicy === 'calc' ? '<p class="note" style="margin-top:12px">“Apply corrections” was chosen when this result set was saved: wrong totals were replaced with CIA + SEE (marked ↻). The error report shows the old and new values.</p>' : ''}</div>`;
     if (R.issues.length) h += `<div class="card"><h3>Cross-check notes</h3>${issuesTable(R, 'issues')}</div>`;
     h += `<div class="card"><h3>Every extracted mark</h3><p class="sub">Compare any row with the original file. Search by USN, name or subject code.</p>
@@ -599,7 +602,7 @@
       .map(x => ({ label: subjName(x.code) || x.code, full: subjLabel(x.code), top: x.max, avg: x.avgTotal, low: x.min, go: 'subjects|sel|' + x.code }));
     const sg = I.sgpaStats;
     return `<div class="cardh" style="margin-bottom:6px"><div><h2>Overview</h2><p class="sub" style="margin:0">${esc(resultTitle())}</p></div>
-      <span style="display:flex;gap:8px"><span class="chip" data-view="exam">Exam office →</span><span class="chip" data-view="report">Official report →</span><span class="chip" data-view="insights">Research insights →</span></span></div>
+      <span style="display:flex;gap:8px;align-items:center"><button class="btn primary" data-dlwb>⬇ Download analysis workbook (Excel)</button><span class="chip" data-view="exam">Exam office →</span><span class="chip" data-view="report">Official report →</span><span class="chip" data-view="insights">Research insights →</span></span></div>
     <div class="tiles" style="margin-top:14px">
       ${tile('Students appeared', n, `${Object.keys(R.subjects).length} subjects`, 'students')}
       ${tile('Pass percentage', passPct.toFixed(1) + '%', `${pass.length} cleared all subjects`, 'passed')}
@@ -942,7 +945,7 @@
       <div class="tablewrap"><table><thead><tr><th>Code</th><th>Subject name</th><th>Faculty</th><th>Area</th><th class="num">CIA max</th><th class="num">SEE max</th><th class="num">Students</th></tr></thead><tbody>
       ${list.filter(c => ui.masterOnly === false || !R || inData.includes(c)).map(c => { const m = master[c] || {}; const S = R && R.subjects[c];
         return `<tr><td>${esc(c)}</td><td><input ${dis} class="inl" data-m="${esc(c)}|name" value="${esc(m.name || '')}" placeholder="Subject name"></td>
-        <td><input ${dis} class="inl" style="min-width:170px" data-m="${esc(c)}|faculty" value="${esc(m.faculty || '')}" placeholder="Faculty name"></td>
+        <td><input ${dis} class="inl" style="min-width:170px" data-m="${esc(c)}|faculty" value="${esc(m.faculty || '')}" placeholder="Faculty name, or A: Dr X; B: Dr Y" title="One name for all sections, or a name per section like  A: Dr X; B: Dr Y"></td>
         <td><select ${dis} class="inl" data-m="${esc(c)}|area">${areas.map(a => `<option ${((m.area || A.areaOf(c)) === a) ? 'selected' : ''}>${esc(a)}</option>`).join('')}</select></td>
         <td class="num"><input ${dis} type="number" class="inl n" data-m="${esc(c)}|ciaMax" value="${m.ciaMax || ''}" placeholder="${rules.ciaMax}"></td>
         <td class="num"><input ${dis} type="number" class="inl n" data-m="${esc(c)}|seeMax" value="${m.seeMax || ''}" placeholder="${rules.seeMax}"></td>
@@ -1154,7 +1157,7 @@
       const old = s.usn && by.get(s.usn);
       if (!old) { into.push(s); if (s.usn) by.set(s.usn, s); continue; }
       joined++;
-      for (const k of ['name', 'sno', 'sgpa', 'grade', 'totalCP']) if ((old[k] == null || old[k] === '') && s[k] != null && s[k] !== '') old[k] = s[k];
+      for (const k of ['name', 'sno', 'sgpa', 'grade', 'totalCP', 'section', 'seat', 'gender', 'ug']) if ((old[k] == null || old[k] === '') && s[k] != null && s[k] !== '') old[k] = s[k];
       for (const code of s.order) {
         const a = old.subjects[code], b = s.subjects[code];
         if (!a) { old.subjects[code] = b; old.order.push(code); continue; }
@@ -1333,51 +1336,17 @@
   // ---------- full export ----------
   function exportAll() {
     if (!R) return alert('Upload a result file first.');
-    const wb = XLSX.utils.book_new();
-    const add = (name, rows) => XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rows.length ? rows : [{ Note: 'None' }]), name.slice(0, 31));
-    const S = R.students, pass = S.filter(s => s.pass);
-    const sg = pass.map(s => s.sgpa).filter(v => v != null);
-    const m = R.meta;
-    add('Summary', [
-      ['Institution', m.institution], ['Program', m.program], ['Semester', m.semester], ['Exam', m.examType], ['Exam year', m.examYear],
-      ['Students', S.length], ['Passed all subjects', pass.length], ['With failures', S.length - pass.length],
-      ['Pass %', +(pass.length / S.length * 100).toFixed(2)], ['Average SGPA (passed)', sg.length ? +(sg.reduce((a, b) => a + b, 0) / sg.length).toFixed(2) : ''],
-      ['Highest SGPA', sg.length ? Math.max(...sg) : ''], ['Subject entries', R.completeness.entries], ['Cross-check notes', R.issues.length],
-      ['Pass rule', `CIA ≥ ${rules.ciaMinPct}% and SEE ≥ ${rules.seeMinPct}%`],
-    ].map(([k, v]) => ({ Item: k, Value: v == null ? '' : v })));
-    const allCodes = codes();
-    add('Students', S.map(s => Object.assign({ Rank: s.rank || '', 'S.No': s.sno, USN: s.usn, Name: s.name, Group: s.group, Result: s.pass ? 'Pass' : 'Fail', 'Failed subjects': s.failCount,
-      SGPA: s.sgpa, Grade: s.grade, '% marks': s.pct, Class: s.classDesc }, Object.fromEntries(allCodes.map(c => { const x = s.marks.find(y => y.code === c); return [c, x ? x.total : '']; })))));
-    const marks = []; for (const s of S) for (const x of s.marks) marks.push({ 'S.No': s.sno, USN: s.usn, Name: s.name, 'Subject code': x.code, 'Subject name': subjName(x.code), CIA: x.cia, SEE: x.see, Total: x.total, 'Grade point': x.gp, Credits: x.cr, 'Credit points': x.cp, Status: A.REASON[x.status] });
-    add('All marks', marks);
-    add('Passed students', pass.sort((a, b) => a.rank - b.rank).map(s => ({ Rank: s.rank, USN: s.usn, Name: s.name, Group: s.group, SGPA: s.sgpa, Grade: s.grade, '% marks': s.pct, Class: s.classDesc })));
-    add('Failed students', S.filter(s => !s.pass).map(s => ({ USN: s.usn, Name: s.name, Group: s.group, 'No. failed': s.failCount, 'Failed subjects': s.failed.map(x => `${x.code} (CIA ${fmt(x.cia)}, SEE ${fmt(x.see)} – ${A.REASON[x.status]})`).join('; ') })));
-    const sup = []; for (const s of S) for (const x of s.failed) sup.push({ USN: s.usn, Name: s.name, 'Subject code': x.code, 'Subject name': subjName(x.code), CIA: x.cia, SEE: x.see, Total: x.total, Reason: A.REASON[x.status] });
-    add('Supplementary list', sup);
-    add('Subject analysis', Object.values(R.subjects).sort((a, b) => a.code.localeCompare(b.code)).map(x => Object.assign({ Code: x.code, Name: subjName(x.code), Area: x.area, Credits: x.credits, Students: x.appeared, Passed: x.passed, Failed: x.failed,
-      'Pass %': x.passPct, 'Avg CIA': x.avgCIA, 'Avg SEE': x.avgSEE, 'Avg total': x.avgTotal, 'Std dev': x.sd, Highest: x.max, Lowest: x.min, 'CIA %': x.ciaPct, 'SEE %': x.seePct, 'CIA-SEE gap': x.gap }, x.bands)));
-    const tops = []; for (const x of Object.values(R.subjects)) x.entries.filter(e => e.m.pass).sort((a, b) => b.m.total - a.m.total).slice(0, 3).forEach((e, i) => tops.push({ Subject: x.code, Name: subjName(x.code), Position: i + 1, USN: e.st.usn, Student: e.st.name, Total: e.m.total }));
-    add('Subject toppers', tops);
-    const g = {}; for (const s of S) { (g[s.group] = g[s.group] || []).push(s); }
-    add('Groups', Object.entries(g).map(([k, ss]) => { const p = ss.filter(s => s.pass), v = p.map(s => s.sgpa).filter(x => x != null); return { Group: k, Students: ss.length, Passed: p.length, Failed: ss.length - p.length, 'Pass %': +(p.length / ss.length * 100).toFixed(1), 'Avg SGPA': v.length ? +(v.reduce((a, b) => a + b, 0) / v.length).toFixed(2) : '' }; }));
-    const lv = { advanced: 'Advanced', average: 'Average', slow: 'Slow' };
-    add('Learner levels', S.map(s => ({ USN: s.usn, Name: s.name, Group: s.group, '% marks': s.pct, SGPA: s.sgpa, Failed: s.failCount, Level: lv[s.learner] })));
-    add('Subject statistics', Object.values(R.subjects).sort((a, b) => a.code.localeCompare(b.code)).map(x => { const X = I.subjects[x.code], t = X.stats; return { Code: x.code, Name: subjName(x.code), Health: X.health,
-      Students: x.appeared, 'Pass %': x.passPct, Mean: t.mean, Median: t.median, SD: t.sd, Skew: t.skew, Q1: t.q1, Q3: t.q3, Max: t.max, Min: t.min, 'Performance index': X.pi, 'CIA-SEE r': X.r, 'CIA-SEE gap': x.gap, Flags: X.flags.join('; ') }; }));
-    add('Borderline SEE', I.borderline.justFailed.map(b => ({ Type: 'Missed pass mark', USN: b.st.usn, Name: b.st.name, Subject: b.m.code, CIA: b.m.cia, SEE: b.m.see, 'Marks short / spare': b.short }))
-      .concat(I.borderline.justPassed.map(b => ({ Type: 'Scraped through', USN: b.st.usn, Name: b.st.name, Subject: b.m.code, CIA: b.m.cia, SEE: b.m.see, 'Marks short / spare': b.margin }))));
-    add('Early warning', I.atRisk.map(r => ({ USN: r.st.usn, Name: r.st.name, 'Weak CIA subjects': r.weak.length, Subjects: r.weak.map(m => `${m.code} (${m.cia}/${m.ciaMax})`).join(', '), Result: r.st.pass ? 'Pass' : 'Fail' })));
-    const AT = A.attainment(R), P = A.reappear(R);
-    add('Course attainment', Object.values(AT).map(x => ({ Code: x.code, Name: subjName(x.code), Faculty: facultyOf(x.code), Students: x.n, 'CIA % reaching target': x.ciaPct, 'CIA level': x.ciaLv, 'SEE % reaching target': x.seePct, 'SEE level': x.seeLv, 'Direct attainment': x.direct, 'Target met': x.met ? 'Yes' : 'No' })));
-    add('Faculty report', facultyRows().map(r => ({ Faculty: r.fac, Subjects: r.codes.join(', '), Students: r.entries, 'Pass %': r.passPct, 'Avg % marks': r.avg, 'Performance index': r.pi, Attainment: r.att, 'Low-health subjects': r.low })));
-    add('Re-appear plan', P.subjects.flatMap(x => x.students.map(e => ({ Day: x.day, Code: x.code, Subject: subjName(x.code), USN: e.st.usn, Name: e.st.name, Reason: A.REASON[e.m.status], CIA: e.m.cia, SEE: e.m.see }))));
-    add('Data check', R.issues.map(i => ({ Type: i.type, USN: i.usn || '', Subject: i.code || '', Note: i.msg })));
-    XLSX.writeFile(wb, fileStem() + '.xlsx');
+    const sheets = RAWorkbook.sheets({ R, I, A, rules, subjName, faculty: facultyOf });
+    RAXlsx.download(sheets, fileStem() + '.xlsx');
+    const gaps = R.issues.filter(i => i.kind === 'profile');
+    if (gaps.length) toast(`Workbook downloaded. Some student details are missing (${gaps.map(i => ({ section: 'section', seat: 'seat type', gender: 'gender', ug: 'UG course' }[i.field])).join(', ')}) – they show as “Not given”. See the Data notes sheet.`, 'warn');
+    else toast('Analysis workbook downloaded.');
   }
 
   // ---------- events ----------
   document.addEventListener('click', e => {
     if (e.target.closest('[data-print]')) { window.print(); return; }
+    if (e.target.closest('[data-dlwb]')) { exportAll(); return; }
     const er = e.target.closest('[data-errrep]');
     if (er) { const ds = er.dataset.errrep === 'pending' ? pending : dataset; if (ds) { const cur = resultList.find(r => r.id === currentId);
       errorReport(ds, er.dataset.errrep === 'pending' ? (ds.files || []).map(f => f.name).join(', ') || 'Upload' : (cur ? cur.title : 'Result set')); } return; }

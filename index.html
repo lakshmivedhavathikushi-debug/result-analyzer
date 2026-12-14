@@ -225,6 +225,7 @@ details summary{cursor:pointer;color:var(--blue-2);font-size:13px;margin-bottom:
 #toast{position:fixed;bottom:22px;left:50%;transform:translateX(-50%) translateY(20px);background:#0e1626;border:1px solid var(--border-strong);color:#fff;padding:11px 18px;border-radius:12px;font-size:13.5px;opacity:0;pointer-events:none;transition:.2s;z-index:120;max-width:90vw;box-shadow:0 10px 30px rgba(0,0,0,.4)}
 #toast.on{opacity:1;transform:translateX(-50%)}
 #toast.bad{border-color:rgba(220,60,61,.5);color:var(--bad-ink)}
+#toast.warn{border-color:rgba(230,170,40,.6)}
 .empty h2{margin-bottom:8px}
 @media (max-width:980px){header.top .meta{display:none}}
 @media (max-width:820px){nav.side{display:none}.hbar{grid-template-columns:100px 1fr 54px}.prow{grid-template-columns:100px 1fr}.plabels{padding-left:114px}}
@@ -293,7 +294,7 @@ label.ack input{margin-top:3px}
   <button class="btn" id="btnUpload" hidden>Upload</button>
   <button class="btn" id="btnTheme" type="button">☀ Light</button>
   <button class="btn" id="btnPrint">Print</button>
-  <button class="btn primary" id="btnExport">Export (Excel)</button>
+  <button class="btn primary" id="btnExport" title="Master data, failed students, subject-wise, grade-wise, top 15, faculty-wise, BIP and more">Download analysis (Excel)</button>
   <button class="btn user" id="btnUser" title="My account"></button>
 </header>
 <div class="layout">
@@ -555,6 +556,15 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
     subname: /^(subject|course|paper)(\s*name|\s*title)?$/i,
   };
   const norm = v => (v == null ? '' : String(v).trim().replace(/\s+/g, ' '));
+  // student details that are not marks (often only in the office's Excel, never in the result PDF)
+  const PROFILE = {
+    section: /^(sec|section|div|division|class\s*section)\.?$/i,
+    seat: /^(seat\s*type|seat\s*category|quota|admission\s*(type|quota|category|through|mode)|admitted\s*through|mode\s*of\s*admission)$/i,
+    gender: /^(gender|sex)$/i,
+    ug: /^(ug|ug\s*(degree|course|programme|program)|.*equivalent\s*course.*|graduation(\s*(degree|course|type))?|qualifying\s*(degree|exam)|previous\s*(degree|qualification)|ug\s*background|degree)$/i,
+  };
+  const profileCols = head => { const m = {}; head.forEach((v, i) => { const t = norm(v); for (const k in PROFILE) if (m[k] == null && PROFILE[k].test(t)) m[k] = i; }); return m; };
+  const readProfile = (st, row, pc) => { for (const k in pc) { const v = norm(row[pc[k]]); if (v && v !== '-') st[k] = k === 'section' ? v.toUpperCase() : v; } return st; };
   const numOrNull = v => { const s = norm(v); return NUM_RE.test(s) ? parseFloat(s) : null; };
 
   function setVal(cell, key, raw) {
@@ -566,12 +576,12 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
 
   // rows: array of arrays of cell values
   function parseLong(rows, hr, map) {
-    const by = new Map(); const order = [];
+    const by = new Map(); const order = [], pc = profileCols(rows[hr]);
     for (let r = hr + 1; r < rows.length; r++) {
       const row = rows[r]; const usn = norm(row[map.usn]); const code = norm(row[map.code]).toUpperCase();
       if (!usn || !code) continue;
       if (!by.has(usn)) { by.set(usn, { usn, name: norm(row[map.name]), sno: numOrNull(row[map.sno]), subjects: {}, order: [], sgpa: null, grade: null }); order.push(usn); }
-      const st = by.get(usn);
+      const st = by.get(usn); readProfile(st, row, pc);
       if (!st.subjects[code]) { st.subjects[code] = {}; st.order.push(code); }
       const c = st.subjects[code];
       for (const k of ['cia', 'see', 'total', 'gp', 'cr', 'cp']) if (map[k] != null) setVal(c, k, row[map[k]]);
@@ -598,12 +608,13 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
       if (lastCode && lab) colInfo.push({ c, code: lastCode, lab });
       if (!m && !lab && top && Object.values(map).includes(c)) lastCode = null;
     }
-    const students = [];
+    const students = [], pc = profileCols(rows[hr]);
     for (let r = Math.max(hr, sub) + 1; r < rows.length; r++) {
       const row = rows[r]; const usn = norm(row[map.usn]);
       if (!usn || !/\d/.test(usn)) continue;
       const st = { usn, name: norm(row[map.name]), sno: numOrNull(row[map.sno]), subjects: {}, order: [],
                    sgpa: map.sgpa != null ? norm(row[map.sgpa]) || null : null, grade: map.grade != null ? norm(row[map.grade]) || null : null };
+      readProfile(st, row, pc);
       for (const ci of colInfo) {
         if (!st.subjects[ci.code]) { st.subjects[ci.code] = {}; st.order.push(ci.code); }
         setVal(st.subjects[ci.code], ci.lab, row[ci.c]);
@@ -652,7 +663,7 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
       let best = 0;
       for (let c = 0; c < width; c++) { const n = rows.slice(hr + 1, hr + 20).filter(r => USN_RE.test(norm(r[c]).toUpperCase()) && /\d{3,}/.test(norm(r[c]))).length; if (n > best) { best = n; usnCol = c; } }
     }
-    const nameCol = first('name'), snoCol = first('sno'), sgpaCol = last('sgpa'), totalCPCol = last('totalCP');
+    const nameCol = first('name'), snoCol = first('sno'), sgpaCol = last('sgpa'), totalCPCol = last('totalCP'), pc = profileCols(rows[hr]);
     const students = [];
     for (let r = hr + 1; r < rows.length; r++) {
       const row = rows[r], usn = norm(row[usnCol]).toUpperCase();
@@ -661,7 +672,7 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
       row.forEach((v, c) => { if (c !== usnCol && CODE_RE.test(norm(v).toUpperCase())) codeCols.push(c); });
       if (!codeCols.length) continue;
       const lastCode = codeCols[codeCols.length - 1];
-      const st = { usn, name: nameCol >= 0 ? norm(row[nameCol]) : '', sno: snoCol >= 0 ? numOrNull(row[snoCol]) : null, subjects: {}, order: [], sgpa: null, grade: null };
+      const st = readProfile({ usn, name: nameCol >= 0 ? norm(row[nameCol]) : '', sno: snoCol >= 0 ? numOrNull(row[snoCol]) : null, subjects: {}, order: [], sgpa: null, grade: null }, row, pc);
       codeCols.forEach((c, i) => {
         const code = norm(row[c]).toUpperCase(), end = i + 1 < codeCols.length ? codeCols[i + 1] : row.length;
         if (st.subjects[code]) { issues.push({ type: 'warn', kind: 'twice', field: 'code', usn, code, msg: 'Subject appears twice in the row - kept the first' }); return; }
@@ -757,7 +768,7 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
     return [s];
   }
 
-  root.RAParser = { parseBlocks, parseRows, pdfTokens, CODE_RE };
+  root.RAParser = { parseBlocks, parseRows, pdfTokens, CODE_RE, PROFILE_KEYS: Object.keys(PROFILE) };
   if (typeof module !== 'undefined') module.exports = root.RAParser;
 })(typeof window !== 'undefined' ? window : globalThis);
 
@@ -811,7 +822,8 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
     }
 
     for (const s of dataset.students) {
-      const st = { sno: s.sno, usn: s.usn || '', name: s.name || '', marks: [], sheetSgpa: s.sgpa, sheetGrade: s.grade, totalCP: s.totalCP, file: s.file || '' };
+      const st = { sno: s.sno, usn: s.usn || '', name: s.name || '', marks: [], sheetSgpa: s.sgpa, sheetGrade: s.grade, totalCP: s.totalCP, file: s.file || '',
+        section: s.section || '', seat: s.seat || '', gender: s.gender || '', ug: s.ug || '' };
       if (!s.usn) issues.push({ type: 'error', kind: 'usn', field: 'usn', usn: '', msg: `S.No ${s.sno}: USN not found` });
       if (!s.name) issues.push({ type: 'warn', kind: 'name', field: 'name', usn: s.usn, msg: `Name not found` });
       for (const code of s.order) {
@@ -943,6 +955,15 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
       if (lacks.length) missing.push({ usn: s.usn, code: m.code, fields: lacks, msg: `No ${lacks.join(', ').toUpperCase()} found for this subject` });
     }
     if (gaps.length) issues.unshift({ type: 'error', kind: 'gaps', msg: `Serial numbers missing from the file: ${gaps.join(', ')}` });
+    // student details used by the analysis workbook (section, seat type, gender, UG course): report what is missing, never stop
+    const PROF = { section: 'Section', seat: 'Seat type', gender: 'Gender', ug: 'UG / graduation course' };
+    for (const k in PROF) {
+      const miss = students.filter(s => !s[k]);
+      if (!miss.length || !students.length) continue;
+      issues.push({ type: 'warn', kind: 'profile', field: k, msg: miss.length === students.length
+        ? `${PROF[k]} is not in the uploaded file for any student. Sheets that group students by it will show “Not given”.`
+        : `${PROF[k]} is missing for ${miss.length} of ${students.length} students: ${miss.slice(0, 12).map(s => s.usn).join(', ')}${miss.length > 12 ? ` and ${miss.length - 12} more` : ''}.` });
+    }
     for (const x of missing) issues.push(Object.assign({ type: 'error', kind: 'missing' }, x));
 
     return { students, subjects, issues, rules, meta: dataset.meta || {}, files: dataset.files || [],
@@ -1106,7 +1127,7 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
 /* Minimal .xlsx writer with cell colours (the bundled SheetJS build cannot write styles).
  * RAXlsx.build(sheets) -> Uint8Array
  *   sheets: [{ name, rows: [[cell, ...], ...], cols: [width, ...], freeze: { rows, cols }, filterRow }]
- *   cell:   value (string / number / null) or { v: value, s: 'head' | 'red' | 'green' | 'yellow' | 'title' | 'note' | 'wrap' | 'redwrap' | 'greenwrap' | 'bold' }
+ *   cell:   value (string / number / null) or { v: value, s: preset name or style descriptor (see PRESETS) }
  * A .xlsx file is a zip of XML parts; files are stored uncompressed. */
 (function (root) {
   'use strict';
@@ -1140,53 +1161,76 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
 
   const X = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '');
   const colName = i => { let s = ''; i++; while (i) { const m = (i - 1) % 26; s = String.fromCharCode(65 + m) + s; i = Math.floor((i - 1) / 26); } return s; };
-  // style index for each named style (see STYLES cellXfs order)
-  const S = { '': 11, plain: 0, head: 1, red: 2, green: 3, yellow: 4, title: 5, note: 6, wrap: 7, redwrap: 8, greenwrap: 9, bold: 10 };
-  const STYLES = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
-<fonts count="7"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font>
-<font><sz val="11"/><color rgb="FF9C0006"/><name val="Calibri"/></font><font><sz val="11"/><color rgb="FF006100"/><name val="Calibri"/></font>
-<font><sz val="11"/><color rgb="FF9C5700"/><name val="Calibri"/></font><font><b/><sz val="14"/><name val="Calibri"/></font><font><i/><sz val="10"/><color rgb="FF555555"/><name val="Calibri"/></font></fonts>
-<fills count="6"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill>
-<fill><patternFill patternType="solid"><fgColor rgb="FFDDE5F0"/><bgColor indexed="64"/></patternFill></fill>
-<fill><patternFill patternType="solid"><fgColor rgb="FFFFC7CE"/><bgColor indexed="64"/></patternFill></fill>
-<fill><patternFill patternType="solid"><fgColor rgb="FFC6EFCE"/><bgColor indexed="64"/></patternFill></fill>
-<fill><patternFill patternType="solid"><fgColor rgb="FFFFEB9C"/><bgColor indexed="64"/></patternFill></fill></fills>
-<borders count="3"><border><left/><right/><top/><bottom/><diagonal/></border>
-<border><left style="thin"><color rgb="FFC9D1DD"/></left><right style="thin"><color rgb="FFC9D1DD"/></right><top style="thin"><color rgb="FFC9D1DD"/></top><bottom style="thin"><color rgb="FFC9D1DD"/></bottom><diagonal/></border>
-<border><left style="medium"><color rgb="FF9C0006"/></left><right style="medium"><color rgb="FF9C0006"/></right><top style="medium"><color rgb="FF9C0006"/></top><bottom style="medium"><color rgb="FF9C0006"/></bottom><diagonal/></border></borders>
+  /* Styles: a cell's s is a preset name or a descriptor
+   *   { b, i, sz, color, fill, border: 'thin'|'red'|'none'|'bottom', h: 'left'|'center'|'right', v: 'top'|'center', wrap, fmt: '0.00'|'0.0%'|..., indent }
+   * Colours are 6-digit hex. Descriptors are collected per workbook and de-duplicated. */
+  const PRESETS = {
+    '': { border: 'thin' }, plain: {}, bold: { b: 1 },
+    head: { b: 1, fill: 'DDE5F0', border: 'thin', v: 'center', wrap: 1 },
+    red: { color: '9C0006', fill: 'FFC7CE', border: 'red' }, green: { color: '006100', fill: 'C6EFCE', border: 'thin' }, yellow: { color: '9C5700', fill: 'FFEB9C', border: 'thin' },
+    title: { b: 1, sz: 14 }, note: { i: 1, sz: 10, color: '555555', wrap: 1, v: 'top' }, wrap: { border: 'thin', wrap: 1, v: 'top' },
+    redwrap: { color: '9C0006', fill: 'FFC7CE', border: 'thin', wrap: 1, v: 'top' }, greenwrap: { color: '006100', fill: 'C6EFCE', border: 'thin', wrap: 1, v: 'top' },
+  };
+  const BUILTIN_FMT = { '0': 1, '0.00': 2, '#,##0': 3, '0%': 9, '0.00%': 10 };
+  const BORDERS = {
+    none: '<border><left/><right/><top/><bottom/><diagonal/></border>',
+    thin: '<border><left style="thin"><color rgb="FFD5DCE6"/></left><right style="thin"><color rgb="FFD5DCE6"/></right><top style="thin"><color rgb="FFD5DCE6"/></top><bottom style="thin"><color rgb="FFD5DCE6"/></bottom><diagonal/></border>',
+    red: '<border><left style="medium"><color rgb="FF9C0006"/></left><right style="medium"><color rgb="FF9C0006"/></right><top style="medium"><color rgb="FF9C0006"/></top><bottom style="medium"><color rgb="FF9C0006"/></bottom><diagonal/></border>',
+    bottom: '<border><left/><right/><top/><bottom style="medium"><color rgb="FF1F3864"/></bottom><diagonal/></border>',
+  };
+  function styleBook() {
+    const fonts = ['<font><sz val="11"/><name val="Calibri"/></font>'], fills = ['<fill><patternFill patternType="none"/></fill>', '<fill><patternFill patternType="gray125"/></fill>'];
+    const borders = ['none', 'thin', 'red', 'bottom'], fmts = [], xfs = [], index = new Map();
+    const idx = (arr, x) => { let i = arr.indexOf(x); if (i < 0) { arr.push(x); i = arr.length - 1; } return i; };
+    function id(s) {
+      const d = typeof s === 'string' || s == null ? (PRESETS[s || ''] || PRESETS['']) : s, key = JSON.stringify(d);
+      if (index.has(key)) return index.get(key);
+      const font = idx(fonts, `<font>${d.b ? '<b/>' : ''}${d.i ? '<i/>' : ''}<sz val="${d.sz || 11}"/>${d.color ? `<color rgb="FF${d.color}"/>` : ''}<name val="Calibri"/></font>`);
+      const fill = d.fill ? idx(fills, `<fill><patternFill patternType="solid"><fgColor rgb="FF${d.fill}"/><bgColor indexed="64"/></patternFill></fill>`) : 0;
+      const border = Math.max(0, borders.indexOf(d.border || 'none'));
+      let fmt = 0; if (d.fmt) fmt = BUILTIN_FMT[d.fmt] != null ? BUILTIN_FMT[d.fmt] : 164 + idx(fmts, d.fmt);
+      const al = d.h || d.v || d.wrap || d.indent ? `<alignment${d.h ? ` horizontal="${d.h}"` : ''}${d.v ? ` vertical="${d.v}"` : ''}${d.wrap ? ' wrapText="1"' : ''}${d.indent ? ` indent="${d.indent}"` : ''}/>` : '';
+      xfs.push(`<xf numFmtId="${fmt}" fontId="${font}" fillId="${fill}" borderId="${border}" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1"${al ? ' applyAlignment="1">' + al + '</xf>' : '/>'}`);
+      index.set(key, xfs.length - 1); return xfs.length - 1;
+    }
+    id('plain');   // style 0 = no border, so empty areas stay clean
+    const xml = () => `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">${fmts.length ? `<numFmts count="${fmts.length}">${fmts.map((f, i) => `<numFmt numFmtId="${164 + i}" formatCode="${X(f)}"/>`).join('')}</numFmts>` : ''}
+<fonts count="${fonts.length}">${fonts.join('')}</fonts><fills count="${fills.length}">${fills.join('')}</fills>
+<borders count="${borders.length}">${borders.map(b => BORDERS[b]).join('')}</borders>
 <cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
-<cellXfs count="12">
-<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>
-<xf numFmtId="0" fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf>
-<xf numFmtId="0" fontId="2" fillId="3" borderId="2" xfId="0" applyFont="1" applyFill="1" applyBorder="1"/>
-<xf numFmtId="0" fontId="3" fillId="4" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1"/>
-<xf numFmtId="0" fontId="4" fillId="5" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1"/>
-<xf numFmtId="0" fontId="5" fillId="0" borderId="0" xfId="0" applyFont="1"/>
-<xf numFmtId="0" fontId="6" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment wrapText="1" vertical="top"/></xf>
-<xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyAlignment="1"><alignment wrapText="1" vertical="top"/></xf>
-<xf numFmtId="0" fontId="2" fillId="3" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment wrapText="1" vertical="top"/></xf>
-<xf numFmtId="0" fontId="3" fillId="4" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment wrapText="1" vertical="top"/></xf>
-<xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/>
-<xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1"/>
-</cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`;
+<cellXfs count="${xfs.length}">${xfs.join('')}</cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`;
+    return { id, xml };
+  }
 
-  function sheetXml(sh) {
-    const rows = sh.rows.map((row, r) => `<row r="${r + 1}">${row.map((cell, c) => {
-      const o = cell !== null && typeof cell === 'object' ? cell : { v: cell };
-      const ref = colName(c) + (r + 1), st = S[o.s || ''] != null ? S[o.s || ''] : 11, v = o.v;
-      if (v == null || v === '') return st ? `<c r="${ref}" s="${st}"/>` : '';
-      if (typeof v === 'number' && isFinite(v)) return `<c r="${ref}" s="${st}"><v>${v}</v></c>`;
-      return `<c r="${ref}" s="${st}" t="inlineStr"><is><t xml:space="preserve">${X(v)}</t></is></c>`;
+  /* Sheet options: rows, cols (widths), freeze {rows, cols}, filterRow, merges [[r1, c1, r2, c2]] (0-based),
+   * heights {row: points}, cf [{ ref: 'K5:K30', type: 'dataBar', color, min, max } | { ref, type: 'colorScale', colors: [low, mid, high] }],
+   * tab (colour), grid: false (hide gridlines), landscape, zoom */
+  function sheetXml(sh, st) {
+    const H = sh.heights || {};
+    const rows = sh.rows.map((row, r) => `<row r="${r + 1}"${H[r] ? ` ht="${H[r]}" customHeight="1"` : ''}>${(row || []).map((cell, c) => {
+      const o = cell !== null && typeof cell === 'object' && !(cell instanceof Date) ? cell : { v: cell };
+      const ref = colName(c) + (r + 1), si = st.id(o.s), v = o.v;
+      if (v == null || v === '') return si ? `<c r="${ref}" s="${si}"/>` : '';
+      if (typeof v === 'number' && isFinite(v)) return `<c r="${ref}" s="${si}"><v>${v}</v></c>`;
+      return `<c r="${ref}" s="${si}" t="inlineStr"><is><t xml:space="preserve">${X(v)}</t></is></c>`;
     }).join('')}</row>`).join('');
-    const fr = sh.freeze || {}, pane = fr.rows || fr.cols
-      ? `<sheetViews><sheetView workbookViewId="0"><pane ${fr.cols ? `xSplit="${fr.cols}" ` : ''}${fr.rows ? `ySplit="${fr.rows}" ` : ''}topLeftCell="${colName(fr.cols || 0)}${(fr.rows || 0) + 1}" activePane="${fr.rows && fr.cols ? 'bottomRight' : fr.rows ? 'bottomLeft' : 'topRight'}" state="frozen"/></sheetView></sheetViews>`
-      : '<sheetViews><sheetView workbookViewId="0"/></sheetViews>';
+    const fr = sh.freeze || {}, view = `<sheetView workbookViewId="0"${sh.grid === false ? ' showGridLines="0"' : ''}${sh.zoom ? ` zoomScale="${sh.zoom}" zoomScaleNormal="${sh.zoom}"` : ''}${sh.active ? ' tabSelected="1"' : ''}`;
+    const pane = fr.rows || fr.cols
+      ? `<sheetViews>${view}><pane ${fr.cols ? `xSplit="${fr.cols}" ` : ''}${fr.rows ? `ySplit="${fr.rows}" ` : ''}topLeftCell="${colName(fr.cols || 0)}${(fr.rows || 0) + 1}" activePane="${fr.rows && fr.cols ? 'bottomRight' : fr.rows ? 'bottomLeft' : 'topRight'}" state="frozen"/></sheetView></sheetViews>`
+      : `<sheetViews>${view}/></sheetViews>`;
     const cols = sh.cols && sh.cols.length ? `<cols>${sh.cols.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`).join('')}</cols>` : '';
-    const width = Math.max(1, ...sh.rows.map(r => r.length));
+    const width = Math.max(1, ...sh.rows.map(r => (r || []).length));
     const filter = sh.filterRow != null ? `<autoFilter ref="A${sh.filterRow + 1}:${colName(width - 1)}${sh.rows.length}"/>` : '';
+    const merges = sh.merges && sh.merges.length ? `<mergeCells count="${sh.merges.length}">${sh.merges.map(([r1, c1, r2, c2]) => `<mergeCell ref="${colName(c1)}${r1 + 1}:${colName(c2)}${r2 + 1}"/>`).join('')}</mergeCells>` : '';
+    let pr = 0;
+    const cf = (sh.cf || []).map(f => f.type === 'dataBar'
+      ? `<conditionalFormatting sqref="${f.ref}"><cfRule type="dataBar" priority="${++pr}"><dataBar><cfvo type="${f.min != null ? 'num' : 'min'}"${f.min != null ? ` val="${f.min}"` : ''}/><cfvo type="${f.max != null ? 'num' : 'max'}"${f.max != null ? ` val="${f.max}"` : ''}/><color rgb="FF${f.color || '6FA8DC'}"/></dataBar></cfRule></conditionalFormatting>`
+      : `<conditionalFormatting sqref="${f.ref}"><cfRule type="colorScale" priority="${++pr}"><colorScale><cfvo type="min"/><cfvo type="percentile" val="50"/><cfvo type="max"/>${f.colors.map(c => `<color rgb="FF${c}"/>`).join('')}</colorScale></cfRule></conditionalFormatting>`).join('');
+    const sheetPr = sh.tab || sh.landscape ? `<sheetPr>${sh.tab ? `<tabColor rgb="FF${sh.tab}"/>` : ''}${sh.landscape ? '<pageSetUpPr fitToPage="1"/>' : ''}</sheetPr>` : '';
+    const page = `<pageMargins left="0.4" right="0.4" top="0.5" bottom="0.5" header="0.3" footer="0.3"/>${sh.landscape ? '<pageSetup paperSize="9" orientation="landscape" fitToWidth="1" fitToHeight="0"/>' : ''}`;
     return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">${pane}<sheetFormatPr defaultRowHeight="15"/>${cols}<sheetData>${rows}</sheetData>${filter}</worksheet>`;
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">${sheetPr}${pane}<sheetFormatPr defaultRowHeight="15"/>${cols}<sheetData>${rows}</sheetData>${filter}${merges}${cf}${page}</worksheet>`;
   }
 
   function build(sheets) {
@@ -1203,9 +1247,9 @@ ${sheets.map((s, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Co
 <workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>${names.map((n, i) => `<sheet name="${X(n)}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join('')}</sheets>${(() => { const d = sheets.map((s, i) => s.filterRow != null ? `<definedName name="_xlnm._FilterDatabase" localSheetId="${i}" hidden="1">'${X(names[i]).replace(/'/g, "''")}'!$A$${s.filterRow + 1}:$${colName(Math.max(1, ...s.rows.map(r => r.length)) - 1)}$${s.rows.length}</definedName>` : '').join(''); return d ? `<definedNames>${d}</definedNames>` : ''; })()}</workbook>` },
       { name: 'xl/_rels/workbook.xml.rels', text: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${sheets.map((s, i) => `<Relationship Id="rId${i + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${i + 1}.xml"/>`).join('')}<Relationship Id="rId${sheets.length + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>` },
-      { name: 'xl/styles.xml', text: STYLES },
-    ].concat(sheets.map((s, i) => ({ name: `xl/worksheets/sheet${i + 1}.xml`, text: sheetXml(s) })));
-    return zip(files);
+    ];
+    const st = styleBook(), parts = sheets.map((s, i) => ({ name: `xl/worksheets/sheet${i + 1}.xml`, text: sheetXml(s, st) }));
+    return zip(files.concat([{ name: 'xl/styles.xml', text: st.xml() }], parts));
   }
   function download(sheets, filename) {
     const blob = new Blob([build(sheets)], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
@@ -1214,6 +1258,416 @@ ${sheets.map((s, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Co
   }
   root.RAXlsx = { build, download };
   if (typeof module !== 'undefined') module.exports = root.RAXlsx;
+})(typeof window !== 'undefined' ? window : globalThis);
+
+</script>
+<script>
+/* Result analysis workbook: the exam office's sheets (Master Data, Failed Students, Subject Wise, Result Grade Wise,
+ * Top 15, Faculty Wise, BIP) plus extra analysis, styled for RAXlsx.
+ * RAWorkbook.sheets(ctx) -> [sheet]
+ *   ctx: { R, I, A, rules, subjName(code), faculty(code) -> raw text, label } */
+(function (root) {
+  'use strict';
+  const C = { navy: '1F3864', blue: '2F5597', blue2: '4472C4', sky: 'EAF0F8', zebra: 'F6F8FB', grey: '6B7280', ink: '1F2937',
+    passF: 'E2F0D9', passT: '2E6B30', failF: 'FDE2E1', failT: 'B42318', warnF: 'FFF2CC', warnT: '7F6000', gold: 'FFE699', silver: 'E7E6E6', bronze: 'F8CBAD' };
+  const GRADE = { O: ['0B6E4F', 'FFFFFF'], 'A+': ['C6E9D3', '14532D'], A: ['DDF0E3', '1F6B3A'], 'B+': ['E3EEFA', '1F4E79'], B: ['FFF4CE', '7F6000'],
+    C: ['FCE4CC', '833C0B'], P: ['FAD9C8', '843C0C'], F: ['F8D0D0', 'B42318'] };
+  const GRADE_RULE = { O: 'SGPA 9.00 and above', 'A+': '8.00 – 8.99', A: '7.00 – 7.99', 'B+': '6.00 – 6.99', B: '5.50 – 5.99', C: '5.00 – 5.49', P: '4.00 – 4.99', F: 'Failed in one or more subjects' };
+  const CLASSES = ['Outstanding', 'First Class Exemplary', 'First Class Distinction', 'First Class', 'Higher Second Class', 'Second Class', 'Pass Class', 'Fail / Re-appear'];
+  const PROF = { section: 'Section', seat: 'Seat type', gender: 'Gender', ug: 'UG / graduation course' };
+
+  // ---- cell helpers ----
+  const base = { border: 'thin', v: 'center' };
+  const cell = (v, o, z) => ({ v, s: Object.assign({}, base, z ? { fill: C.zebra } : null, o) });
+  const N = { h: 'center' }, D2 = { h: 'center', fmt: '0.00' }, D1 = { h: 'center', fmt: '0.0' }, PCT = { h: 'center', fmt: '0.0%' };
+  const FAIL = { fill: C.failF, color: C.failT }, PASS = { fill: C.passF, color: C.passT, b: 1, h: 'center' }, WARN = { fill: C.warnF, color: C.warnT, i: 1 };
+  const HEAD = { b: 1, color: 'FFFFFF', fill: C.blue, border: 'thin', h: 'center', v: 'center', wrap: 1 };
+  const HEAD2 = Object.assign({}, HEAD, { fill: C.blue2 });
+  const SECTION = { b: 1, color: C.navy, fill: C.sky, border: 'bottom', v: 'center', indent: 1 };
+  const TOTAL = { b: 1, color: 'FFFFFF', fill: C.navy, border: 'thin', v: 'center' };
+  const gradeCell = (g, z) => GRADE[g] ? cell(g, { fill: GRADE[g][0], color: GRADE[g][1], b: 1, h: 'center' }) : cell(g || '–', N, z);
+  const resultCell = pass => cell(pass ? 'Pass' : 'Fail', pass ? PASS : Object.assign({ b: 1, h: 'center' }, FAIL));
+  const medal = r => r === 1 ? C.gold : r === 2 ? C.silver : r === 3 ? C.bronze : null;
+  const pct = (a, b) => (b ? a / b : 0);
+  const round = (v, d) => (v == null || isNaN(v) ? null : Math.round(v * 10 ** d) / 10 ** d);
+  const avg = a => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : null);
+  const colL = i => { let s = ''; i++; while (i) { const m = (i - 1) % 26; s = String.fromCharCode(65 + m) + s; i = Math.floor((i - 1) / 26); } return s; };
+
+  // faculty text may name a teacher per section: "A: Dr X; B: Dr Y" (otherwise one name for all sections)
+  function facultyFor(raw, sec) {
+    if (!raw) return '';
+    const map = {}, plain = [];
+    for (const p of String(raw).split(/[;\n|]+/).map(x => x.trim()).filter(Boolean)) {
+      const m = p.match(/^(?:sec(?:tion)?\s*)?([A-Z])\s*[:–-]\s*(.+)$/i);
+      if (m) map[m[1].toUpperCase()] = m[2].trim(); else plain.push(p);
+    }
+    if (sec && map[sec]) return map[sec];
+    if (plain.length) return plain.join('; ');
+    return sec ? '' : Object.entries(map).map(([k, v]) => `${k}: ${v}`).join('; ');
+  }
+
+  function sheets(ctx) {
+    const { R, I, A, rules, subjName } = ctx, m = R.meta || {}, S = R.students;
+    const facRaw = code => (ctx.faculty && ctx.faculty(code)) || '';
+    const inst = m.institution || 'Result analysis';
+    const exam = [m.program, m.semester ? 'Semester ' + m.semester : '', [m.examType, m.examYear].filter(Boolean).join(' ')].filter(Boolean).join(' · ');
+    const made = new Date().toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' });
+    const passRule = `Pass rule: CIA ≥ ${rules.ciaMinPct}% to sit SEE, SEE ≥ ${rules.seeMinPct}%`;
+    const missing = Object.keys(PROF).map(k => [k, S.filter(s => !s[k]).length]).filter(x => x[1]);
+    const gapLine = missing.length ? `⚠ Not in the uploaded file: ${missing.map(([k, n]) => `${PROF[k]} (${n === S.length ? 'all' : n} students)`).join(', ')}. Shown as “Not given” – see the “Data notes” sheet.` : '';
+    const prof = (s, k, z) => s[k] ? cell(s[k], k === 'section' || k === 'gender' ? N : null, z) : cell('Not given', Object.assign({ h: k === 'section' || k === 'gender' ? 'center' : undefined }, WARN));
+    const subj = code => R.subjects[code] || {};
+    const ranked = S.filter(s => s.pass && s.sgpa != null).sort((a, b) => a.rank - b.rank);
+    const out = [];
+
+    // a report sheet: institution band, title band, info line, optional warning line, then the table
+    function sheet(name, title, cols, o) {
+      o = o || {};
+      const W = cols.length, sh = { name, rows: [], merges: [], heights: {}, cf: [], cols, tab: o.tab || C.blue, grid: false, landscape: true, zoom: o.zoom || 100 };
+      const band = (v, s, h) => { const r = sh.rows.length; sh.rows.push([{ v, s }].concat(Array(W - 1).fill({ v: null, s }))); sh.merges.push([r, 0, r, W - 1]); if (h) sh.heights[r] = h; };
+      band(inst, { b: 1, sz: 16, color: 'FFFFFF', fill: C.navy, v: 'center', indent: 1 }, 30);
+      band(title + (exam ? '   |   ' + exam : ''), { b: 1, sz: 12, color: C.navy, fill: C.sky, v: 'center', indent: 1 }, 22);
+      band(`${o.info || passRule}   ·   Generated ${made}`, { i: 1, sz: 9, color: C.grey, v: 'center', indent: 1 }, 16);
+      if (o.warn && gapLine) band(gapLine, { sz: 10, color: C.warnT, fill: C.warnF, v: 'center', indent: 1, wrap: 1 }, 30);
+      else { sh.rows.push([]); sh.heights[sh.rows.length - 1] = 6; }
+      sh.add = row => { sh.rows.push(row); return sh.rows.length - 1; };
+      sh.head = (labels, style) => sh.add(labels.map((l, i) => ({ v: l, s: Array.isArray(style) ? style[i] : style || HEAD })));
+      sh.section = (text) => { const r = sh.add([{ v: text, s: SECTION }].concat(Array(W - 1).fill({ v: null, s: SECTION }))); sh.merges.push([r, 0, r, W - 1]); sh.heights[r] = 20; return r; };
+      sh.note = (text, s) => { const r = sh.add([{ v: text, s: Object.assign({ i: 1, sz: 10, color: C.grey, wrap: 1, v: 'top' }, s) }]); sh.merges.push([r, 0, r, W - 1]); sh.heights[r] = 30; return r; };
+      sh.bar = (col, r1, r2, color) => { if (r2 >= r1) sh.cf.push({ ref: `${colL(col)}${r1 + 1}:${colL(col)}${r2 + 1}`, type: 'dataBar', color: color || '6FA8DC' }); };
+      out.push(sh);
+      return sh;
+    }
+    const clean = sh => { delete sh.add; delete sh.head; delete sh.section; delete sh.note; delete sh.bar; return sh; };
+
+    const G = Math.max(1, ...S.map(s => s.marks.length));
+    const status = mk => mk.status;
+    const markVal = (mk, k) => mk[k] != null ? mk[k] : (k === 'see' && mk.flag ? (mk.flag === 'NE' ? 'MP' : mk.flag) : k === 'see' && mk.status === 'AB' ? 'AB' : null);
+
+    // ---------- 1. Master Data ----------
+    {
+      const fixed = [['Sl.No', 6], ['Register No', 17], ['Name', 28], ['Section', 8], ['Seat Type', 17], ['Gender', 8], ['UG Equivalent Course', 30]];
+      const grp = [['Code', 11], ['CIA', 6], ['SEE', 6], ['Total', 7], ['Grade Point', 7], ['Credits', 7], ['Credit Points', 8]];
+      const tail = [['Total CIA', 8], ['Total SEE', 8], ['Total Marks', 9], ['% Marks', 9], ['Total Credit Points', 10], ['SGPA', 8], ['Grade', 7], ['Result', 8], ['Failed Subjects', 9], ['Class', 24], ['Rank', 6]];
+      const cols = fixed.map(x => x[1]).concat(...Array(G).fill(grp.map(x => x[1])), tail.map(x => x[1]));
+      const sh = sheet('Master Data', 'Full master data – every student, every subject', cols, { warn: true, tab: C.navy, zoom: 90 });
+      const h1 = sh.rows.length, F = fixed.length, T = F + G * 7;
+      const top = [], sub = [];
+      fixed.forEach(([l]) => { top.push({ v: l, s: HEAD }); sub.push({ v: null, s: HEAD }); });
+      for (let g = 0; g < G; g++) { const hs = g % 2 ? HEAD2 : HEAD; grp.forEach(([l], i) => { top.push({ v: i ? null : `Subject ${g + 1}`, s: hs }); sub.push({ v: l, s: hs }); }); sh.merges.push([h1, F + g * 7, h1, F + g * 7 + 6]); }
+      tail.forEach(([l]) => { top.push({ v: l, s: HEAD }); sub.push({ v: null, s: HEAD }); });
+      sh.add(top); sh.add(sub); sh.heights[h1] = 20; sh.heights[h1 + 1] = 30;
+      fixed.forEach((_, i) => sh.merges.push([h1, i, h1 + 1, i])); tail.forEach((_, i) => sh.merges.push([h1, T + i, h1 + 1, T + i]));
+      const first = sh.rows.length;
+      S.slice().sort((a, b) => (a.sno || 0) - (b.sno || 0)).forEach((s, idx) => {
+        const z = idx % 2 === 1;
+        const row = [cell(s.sno != null ? s.sno : idx + 1, N, z), cell(s.usn, null, z), cell(s.name, { b: 1 }, z), prof(s, 'section', z), prof(s, 'seat', z), prof(s, 'gender', z), prof(s, 'ug', z)];
+        for (let g = 0; g < G; g++) {
+          const mk = s.marks[g];
+          if (!mk) { for (let i = 0; i < 7; i++) row.push(cell(null, null, z)); continue; }
+          const bad = !mk.pass, st = status(mk), F2 = o => Object.assign({}, N, bad ? FAIL : null, o);
+          row.push(cell(mk.code, bad ? Object.assign({ b: 1 }, FAIL) : null, z),
+            cell(markVal(mk, 'cia'), F2(st === 'NSAR' ? { b: 1 } : null), z), cell(markVal(mk, 'see'), F2(['SEE', 'AB', 'NE'].includes(st) ? { b: 1 } : null), z),
+            cell(mk.total, F2({ b: 1 }), z), cell(mk.gp, F2({ fmt: '0.0' }), z), cell(mk.cr, N, z), cell(mk.cp, Object.assign({}, D1, bad ? FAIL : null), z));
+        }
+        const cia = s.marks.reduce((a, x) => a + (x.cia || 0), 0), see = s.marks.reduce((a, x) => a + (x.see || 0), 0), tcp = s.marks.reduce((a, x) => a + (x.cp || 0), 0);
+        row.push(cell(cia, N, z), cell(see, N, z), cell(s.totalMarks, { h: 'center', b: 1 }, z), cell(s.pct != null ? s.pct / 100 : null, PCT, z), cell(round(tcp, 2), D1, z),
+          cell(s.pass ? s.sgpa : '–', Object.assign({ b: 1 }, s.pass ? D2 : N), z), gradeCell(s.pass ? s.grade : 'F', z), resultCell(s.pass),
+          cell(s.failCount || 0, s.failCount ? Object.assign({ b: 1 }, N, FAIL) : N, z), cell(s.classDesc, null, z),
+          cell(s.rank || '–', Object.assign({}, N, medal(s.rank) ? { fill: medal(s.rank), b: 1 } : null), z));
+        sh.add(row);
+      });
+      const last = sh.rows.length - 1;
+      sh.bar(T + 3, first, last, '6FA8DC');
+      sh.freeze = { rows: first, cols: 3 }; sh.filterRow = h1 + 1;
+      clean(sh);
+    }
+
+    // ---------- 2. Failed Students ----------
+    {
+      const failed = S.filter(s => !s.pass).sort((a, b) => b.failCount - a.failCount || (a.sno || 0) - (b.sno || 0));
+      const FG = Math.max(1, ...failed.map(s => s.marks.length));
+      const cols = [6, 17, 26, 8, 16, 9, 50].concat(...Array(FG).fill([11, 6, 6]), [10, 7, 7, 9, 9]);
+      const sh = sheet('Failed Students', `Failed students – ${failed.length} of ${S.length} (${(pct(failed.length, S.length) * 100).toFixed(1)}%)`, cols, { tab: 'C00000' });
+      const head = ['Sl.No', 'Register No', 'Name', 'Section', 'Seat Type', 'No. of Subjects Failed', 'Failed In – and Why'];
+      const hs = head.map(() => HEAD);
+      for (let g = 0; g < FG; g++) { const s = g % 2 ? HEAD2 : HEAD; head.push(`SUB${g + 1}`, 'CIA', 'SEE'); hs.push(s, s, s); }
+      head.push('Total Credit Points', 'SGPA', 'Grade', 'Total SEE', 'Total CIA'); hs.push(HEAD, HEAD, HEAD, HEAD, HEAD);
+      const hr = sh.head(head, hs); sh.heights[hr] = 32;
+      if (!failed.length) sh.add([cell('All students passed every subject.', PASS)]);
+      failed.forEach((s, i) => {
+        const z = i % 2 === 1;
+        const why = s.marks.filter(x => !x.pass).map(x => {
+          const X = subj(x.code), need = k => Math.ceil((k === 'cia' ? X.ciaMax : X.seeMax) * rules[k === 'cia' ? 'ciaMinPct' : 'seeMinPct'] / 100 - 1e-9);
+          const d = x.status === 'SEE' ? `SEE ${x.see}/${X.seeMax}, needs ${need('see')}` : x.status === 'NSAR' ? `CIA ${x.cia}/${X.ciaMax}, needs ${need('cia')} – not eligible for SEE` : A.REASON[x.status];
+          return `${x.code}${subjName(x.code) ? ' ' + subjName(x.code) : ''}: ${d}`;
+        }).join('\n');
+        const row = [cell(i + 1, N, z), cell(s.usn, null, z), cell(s.name, { b: 1 }, z), prof(s, 'section', z), prof(s, 'seat', z),
+          cell(s.failCount, Object.assign({ b: 1 }, N, FAIL)), cell(why, { wrap: 1, sz: 10, color: C.failT, v: 'top' }, z)];
+        for (let g = 0; g < FG; g++) {
+          const mk = s.marks[g];
+          if (!mk) { row.push(cell(null, null, z), cell(null, null, z), cell(null, null, z)); continue; }
+          const bad = !mk.pass, F2 = Object.assign({}, N, bad ? Object.assign({ b: 1 }, FAIL) : null);
+          row.push(cell(mk.code, bad ? Object.assign({ b: 1 }, FAIL) : null, z), cell(markVal(mk, 'cia'), mk.status === 'NSAR' ? F2 : N, z), cell(markVal(mk, 'see'), ['SEE', 'AB', 'NE'].includes(mk.status) ? F2 : N, z));
+        }
+        row.push(cell(round(s.marks.reduce((a, x) => a + (x.cp || 0), 0), 2), D1, z), cell('–', N, z), gradeCell('F'),
+          cell(s.marks.reduce((a, x) => a + (x.see || 0), 0), N, z), cell(s.marks.reduce((a, x) => a + (x.cia || 0), 0), N, z));
+        const r = sh.add(row); sh.heights[r] = Math.max(18, 14 * s.failCount + 4);
+      });
+      sh.freeze = { rows: hr + 1, cols: 3 }; sh.filterRow = hr;
+      clean(sh);
+    }
+
+    // ---------- 3. Subject Wise ----------
+    const subjRow = (code, entries) => {
+      const by = k => entries.filter(e => e.m.status === k).length;
+      const reg = entries.length, ab = by('AB'), ns = by('NSAR'), mp = by('NE'), nd = by('NODATA'), passed = entries.filter(e => e.m.pass).length;
+      const tot = entries.map(e => e.m.total).filter(v => v != null), cia = entries.map(e => e.m.cia).filter(v => v != null), see = entries.map(e => e.m.see).filter(v => v != null);
+      return { code, reg, appeared: reg - ab - ns - mp - nd, ab, ns, mp, passed, failed: reg - passed, avgCIA: avg(cia), avgSEE: avg(see), avgT: avg(tot), max: tot.length ? Math.max(...tot) : null };
+    };
+    // office order: core subjects everyone takes, then electives by code, then skill / immersion / open electives
+    const tier = c => { const a = subj(c).area || ''; return /Immersion|Skill/.test(a) ? 2 : subj(c).entries.length >= S.length * rules.commonPct / 100 ? 0 : 1; };
+    const codes = Object.keys(R.subjects).sort((a, b) => tier(a) - tier(b) || a.localeCompare(b));
+    {
+      const cols = [5, 11, 38, 26, 7, 10, 10, 8, 8, 7, 8, 8, 9, 8, 8, 8, 8, 8, 11];
+      const sh = sheet('Subject Wise', `Subject-wise result – ${codes.length} subjects, ${S.length} students`, cols, { info: `NSSR = CIA below ${rules.ciaMinPct}% (not eligible for SEE) · MP = malpractice · Pass % is out of all registered students` });
+      const hr = sh.head(['Sl.No', 'Subject Code', 'Subject', 'Faculty', 'Credits', 'Registered', 'Appeared SEE', 'Absent', 'NSSR', 'MP', 'Passed', 'Failed', 'Pass %', 'Fail %', 'Avg CIA', 'Avg SEE', 'Avg Total', 'Highest', 'Health']);
+      sh.heights[hr] = 32;
+      const first = sh.rows.length, passCells = [];
+      const groups = {}; codes.forEach(c => { const b = c.replace(/[A-Z]$/, ''); if (b !== c) (groups[b] = groups[b] || []).push(c); });
+      const done = new Set(); let n = 0, z = false;
+      const put = (x, label, name, opts) => {
+        const sty = opts && opts.sub ? { fill: C.sky, i: 1 } : null, Z = !sty && z;
+        const health = !opts && I && I.subjects[x.code] ? I.subjects[x.code].health : '';
+        const H = { Strong: PASS, Moderate: Object.assign({ b: 1, h: 'center' }, WARN, { i: 0 }), Low: Object.assign({ b: 1, h: 'center' }, FAIL) }[health];
+        const fac = opts ? '' : (facultyFor(facRaw(x.code)) || null);
+        const r = sh.add([cell(opts ? '' : ++n, Object.assign({}, N, sty), Z), cell(label, Object.assign({ b: 1 }, sty), Z), cell(name, Object.assign({ wrap: 1 }, sty), Z),
+          opts ? cell('', sty) : fac ? cell(fac, { wrap: 1 }, Z) : cell('Not assigned', WARN),
+          cell(opts ? '' : subj(x.code).credits || (subj(x.code).entries[0] && subj(x.code).entries[0].m.cr), Object.assign({}, N, sty), Z),
+          cell(x.reg, Object.assign({}, N, sty), Z), cell(x.appeared, Object.assign({}, N, sty), Z), cell(x.ab, Object.assign({}, N, sty, x.ab ? FAIL : null), Z),
+          cell(x.ns, Object.assign({}, N, sty, x.ns ? FAIL : null), Z), cell(x.mp, Object.assign({}, N, sty, x.mp ? FAIL : null), Z),
+          cell(x.passed, Object.assign({ b: 1 }, N, sty), Z), cell(x.failed, Object.assign({ b: 1 }, N, sty, x.failed ? FAIL : null), Z),
+          cell(pct(x.passed, x.reg), Object.assign({ b: 1 }, PCT, sty), Z), cell(pct(x.failed, x.reg), Object.assign({}, PCT, sty, x.failed ? { color: C.failT } : null), Z),
+          cell(round(x.avgCIA, 1), Object.assign({}, D1, sty), Z), cell(round(x.avgSEE, 1), Object.assign({}, D1, sty), Z), cell(round(x.avgT, 1), Object.assign({ b: 1 }, D1, sty), Z),
+          cell(x.max, Object.assign({}, N, sty), Z), health ? cell(health, H) : cell('', sty)]);
+        if (!opts) { passCells.push(r); z = !z; }
+        return r;
+      };
+      for (const code of codes) {
+        if (done.has(code)) continue;
+        const b = code.replace(/[A-Z]$/, ''), opts = groups[b] && groups[b].length > 1 ? groups[b].slice().sort() : [code];
+        for (const c of opts) { done.add(c); put(subjRow(c, subj(c).entries), c, subjName(c) || '–'); }
+        if (opts.length > 1) put(subjRow(b, opts.flatMap(c => subj(c).entries)), `${b} (all)`, `All ${opts.length} options: ${opts.map(c => c.slice(-1)).join(', ')}`, { sub: 1 });
+      }
+      const last = sh.rows.length - 1;
+      sh.bar(12, first, last, '70AD47');
+      const all = subjRow('', codes.flatMap(c => subj(c).entries));
+      const T = (v, o) => cell(v, Object.assign({}, TOTAL, o));
+      sh.add([T(''), T('All subjects'), T('All subject entries'), T(''), T(''), T(all.reg, N), T(all.appeared, N), T(all.ab, N), T(all.ns, N), T(all.mp, N), T(all.passed, N), T(all.failed, N),
+        T(pct(all.passed, all.reg), PCT), T(pct(all.failed, all.reg), PCT), T(round(all.avgCIA, 1), D1), T(round(all.avgSEE, 1), D1), T(round(all.avgT, 1), D1), T(all.max, N), T('')]);
+      const avgPass = avg(codes.map(c => pct(subj(c).passed, subj(c).entries.length)));
+      sh.add([cell('', TOTAL), cell('Average', TOTAL), cell('Average of subject pass percentages', TOTAL)].concat(Array(9).fill(cell('', TOTAL)), [cell(avgPass, Object.assign({}, TOTAL, PCT))], Array(6).fill(cell('', TOTAL))));
+      sh.freeze = { rows: hr + 1, cols: 3 };
+      clean(sh);
+    }
+
+    // ---------- 4. Result Grade Wise ----------
+    {
+      const sh = sheet('Result Grade Wise', 'Result summary – overall, failures, grades and classes', [6, 46, 16, 16, 16], { tab: C.navy });
+      const passed = S.filter(s => s.pass), sg = passed.map(s => s.sgpa).filter(v => v != null).sort((a, b) => a - b), n = S.length;
+      // KPI tiles
+      const tiles = [['Pass percentage', pct(passed.length, n), '0.0%'], ['Students', n, '0'], ['Average SGPA', avg(sg), '0.00'], ['Highest SGPA', sg.length ? sg[sg.length - 1] : null, '0.00']];
+      const lab = sh.add([cell('', { border: 'none' })].concat(tiles.map(t => cell(t[0], { sz: 9, color: C.grey, fill: C.sky, h: 'center', border: 'none' }))));
+      const val = sh.add([cell('', { border: 'none' })].concat(tiles.map(t => cell(t[1] == null ? '–' : t[1], { b: 1, sz: 20, color: C.navy, fill: C.sky, h: 'center', fmt: t[2], border: 'bottom' }))));
+      sh.heights[lab] = 18; sh.heights[val] = 34; sh.add([]);
+      sh.head(['Sl.No', 'Result', 'Number', '% of Students']);
+      let k = 0;
+      const line = (label, num, o) => { const z = k % 2 === 1; return sh.add([cell(++k, N, z), cell(label, o && o.label, z), cell(num, Object.assign({ b: 1 }, N, o && o.num), z), cell(o && o.noPct ? '' : pct(num, n), PCT, z)]); };
+      sh.section('A.  Overall result');
+      line('Total number of students', n);
+      line('Students passed in all subjects', passed.length, { num: { color: C.passT } });
+      line('Students failed in one or more subjects', n - passed.length, { num: n - passed.length ? { color: C.failT } : null });
+      sh.section('B.  Students failed – by number of subjects');
+      const maxF = Math.max(7, ...S.map(s => s.failCount || 0)); let r1 = sh.rows.length;
+      for (let f = 1; f <= maxF; f++) { const c = S.filter(s => s.failCount === f).length; line(`Failed in ${f} subject${f > 1 ? 's' : ''}`, c, { num: c ? { color: C.failT } : null }); }
+      sh.bar(3, r1, sh.rows.length - 1, 'E06666');
+      sh.section('C.  Malpractice and absence');
+      line('Students with a malpractice (M.P) case', S.filter(s => s.marks.some(x => x.status === 'NE')).length);
+      line('Students absent for at least one SEE', S.filter(s => s.marks.some(x => x.status === 'AB')).length);
+      line(`Not eligible for SEE in a subject (NSSR, CIA below ${rules.ciaMinPct}%)`, S.filter(s => s.marks.some(x => x.status === 'NSAR')).length);
+      sh.section('D.  Grade-wise (SGPA)');
+      r1 = sh.rows.length;
+      for (const g of ['O', 'A+', 'A', 'B+', 'B', 'C', 'P', 'F']) {
+        const c = g === 'F' ? n - passed.length : passed.filter(s => s.grade === g).length, z = k % 2 === 1;
+        sh.add([cell(++k, N, z), cell(`Grade ${g}   ·   ${GRADE_RULE[g]}`, { fill: GRADE[g][0], color: GRADE[g][1], b: 1 }), cell(c, Object.assign({ b: 1 }, N), z), cell(pct(c, n), PCT, z)]);
+      }
+      sh.bar(3, r1, sh.rows.length - 1, '6FA8DC');
+      sh.section('E.  Class-wise (% of marks)');
+      r1 = sh.rows.length;
+      for (const c of CLASSES) line(c, S.filter(s => s.classDesc === c).length);
+      sh.bar(3, r1, sh.rows.length - 1, '6FA8DC');
+      sh.section('F.  SGPA of students who passed all subjects');
+      const sgLine = (l, v, f) => { const z = k % 2 === 1; sh.add([cell(++k, N, z), cell(l, null, z), cell(v, Object.assign({ b: 1 }, f || D2), z), cell('', null, z)]); };
+      sgLine('Average SGPA', avg(sg)); sgLine('Median SGPA', sg.length ? (sg.length % 2 ? sg[(sg.length - 1) / 2] : (sg[sg.length / 2 - 1] + sg[sg.length / 2]) / 2) : null);
+      sgLine('Highest SGPA', sg.length ? sg[sg.length - 1] : null); sgLine('Lowest SGPA', sg.length ? sg[0] : null);
+      sgLine('Students with SGPA 8.00 and above', passed.filter(s => s.sgpa >= 8).length, N);
+      clean(sh);
+    }
+
+    // ---------- 5. Top 15 ----------
+    {
+      const top = ranked.filter(s => s.rank <= 15);
+      const sh = sheet('Top 15 Students', `Top 15 students by SGPA${top.length > 15 ? ' (ties included)' : ''}`, [7, 17, 28, 8, 18, 9, 32, 8, 7, 9, 24], { warn: true });
+      const hr = sh.head(['Rank', 'Register No', 'Name', 'Section', 'Seat Type', 'Gender', 'Graduation', 'SGPA', 'Grade', '% Marks', 'Class']);
+      top.forEach((s, i) => {
+        const z = i % 2 === 1, md = medal(s.rank), M = md ? { fill: md } : null;
+        sh.add([cell(s.rank, Object.assign({ b: 1, sz: md ? 12 : 11 }, N, M), z), cell(s.usn, M, z), cell(s.name, Object.assign({ b: 1 }, M), z), prof(s, 'section', z), prof(s, 'seat', z), prof(s, 'gender', z), prof(s, 'ug', z),
+          cell(s.sgpa, Object.assign({ b: 1 }, D2), z), gradeCell(s.grade, z), cell(s.pct / 100, PCT, z), cell(s.classDesc, null, z)]);
+      });
+      if (!top.length) sh.add([cell('No student has passed all subjects yet.', WARN)]);
+      sh.freeze = { rows: hr + 1 };
+      clean(sh);
+    }
+
+    // ---------- 6. Faculty Wise ----------
+    {
+      const secs = [...new Set(S.map(s => s.section).filter(Boolean))].sort();
+      const sh = sheet('Faculty Wise', 'Faculty-wise result – each subject by section', [5, 11, 36, 30, 8, 9, 7, 6, 6, 8, 8, 9, 9],
+        { warn: true, info: `Faculty names come from Subjects setup. A different teacher per section can be written as “A: Dr X; B: Dr Y”. NSSR = CIA below ${rules.ciaMinPct}%` });
+      const hr = sh.head(['Sl.No', 'Subject Code', 'Subject Name', 'Faculty Name', 'Section', 'Students', 'NSSR', 'AB', 'MP', 'Failed', 'Passed', 'Pass %', 'Avg Total']);
+      sh.heights[hr] = 30;
+      const first = sh.rows.length;
+      codes.forEach((code, i) => {
+        const z = i % 2 === 1, e = subj(code).entries;
+        const parts = secs.length ? secs.map(sc => [sc, e.filter(x => x.st.section === sc)]).filter(p => p[1].length) : [['All', e]];
+        const none = e.filter(x => !x.st.section); if (secs.length && none.length) parts.push(['Not given', none]);
+        const r0 = sh.rows.length;
+        parts.forEach(([sc, list], j) => {
+          const x = subjRow(code, list), fac = facultyFor(facRaw(code), sc === 'All' || sc === 'Not given' ? '' : sc);
+          sh.add([cell(j ? null : i + 1, N, z), cell(j ? null : code, { b: 1 }, z), cell(j ? null : subjName(code) || '–', { wrap: 1 }, z),
+            fac ? cell(fac, { wrap: 1 }, z) : cell('Not assigned', WARN), sc === 'Not given' ? cell(sc, WARN) : cell(sc, Object.assign({ b: 1 }, N), z),
+            cell(x.reg, N, z), cell(x.ns, Object.assign({}, N, x.ns ? FAIL : null), z), cell(x.ab, Object.assign({}, N, x.ab ? FAIL : null), z), cell(x.mp, Object.assign({}, N, x.mp ? FAIL : null), z),
+            cell(x.failed, Object.assign({ b: 1 }, N, x.failed ? FAIL : null), z), cell(x.passed, Object.assign({ b: 1 }, N), z), cell(pct(x.passed, x.reg), Object.assign({ b: 1 }, PCT), z), cell(round(x.avgT, 1), D1, z)]);
+        });
+        if (parts.length > 1) for (const c of [0, 1, 2]) sh.merges.push([r0, c, sh.rows.length - 1, c]);
+      });
+      sh.bar(11, first, sh.rows.length - 1, '70AD47');
+      sh.freeze = { rows: hr + 1, cols: 3 };
+      clean(sh);
+    }
+
+    // ---------- 7. BIP top students ----------
+    {
+      const bip = codes.filter(c => /business\s*immersion|\bBIP\b/i.test(subjName(c)));
+      const sh = sheet('BIP Top Students', 'Business Immersion Programme (BIP) – top students', [7, 17, 28, 8, 9, 9, 9, 9, 9]);
+      if (!bip.length) sh.note('No subject named “Business Immersion” was found. Give the subject its name in Subjects setup and download again.', WARN);
+      for (const code of bip) {
+        const X = subj(code), e = X.entries.filter(x => x.m.total != null).sort((a, b) => b.m.total - a.m.total || (b.m.see || 0) - (a.m.see || 0));
+        const tot = e.map(x => x.m.total);
+        sh.section(`${code}  ${subjName(code)}   ·   ${e.length} students · average ${avg(tot) != null ? avg(tot).toFixed(1) : '–'} · highest ${tot.length ? tot[0] : '–'} / ${X.ciaMax + X.seeMax}`);
+        sh.head(['Rank', 'Register No', 'Name', 'Section', `CIA /${X.ciaMax}`, `SEE /${X.seeMax}`, 'Total', 'Grade Point', '% Marks']);
+        let rank = 0, prev = null;
+        e.forEach((x, i) => { const k = x.m.total + '|' + x.m.see; if (k !== prev) rank = i + 1; prev = k; x.rank = rank; });
+        e.filter(x => x.rank <= 10).forEach((x, i) => {
+          const z = i % 2 === 1, md = medal(x.rank), M = md ? { fill: md } : null;
+          sh.add([cell(x.rank, Object.assign({ b: 1 }, N, M), z), cell(x.st.usn, M, z), cell(x.st.name, Object.assign({ b: 1 }, M), z), prof(x.st, 'section', z),
+            cell(x.m.cia, N, z), cell(x.m.see, N, z), cell(x.m.total, Object.assign({ b: 1 }, N), z), cell(x.m.gp, D1, z), cell(x.m.total / (X.ciaMax + X.seeMax), PCT, z)]);
+        });
+        sh.add([]);
+      }
+      clean(sh);
+    }
+
+    // ---------- 8. Group analysis ----------
+    {
+      const sh = sheet('Group Analysis', 'Results by section, seat type, gender and UG background', [40, 10, 10, 9, 10, 10, 10, 11, 10], { warn: true, tab: '7030A0' });
+      for (const k of Object.keys(PROF)) {
+        sh.section(`By ${PROF[k].toLowerCase()}`);
+        sh.head(['Group', 'Students', 'Passed All', 'Failed', 'Pass %', 'Avg SGPA', 'Highest SGPA', 'Grade A+ or O', 'Avg % Marks']);
+        const by = {}; for (const s of S) (by[s[k] || 'Not given'] = by[s[k] || 'Not given'] || []).push(s);
+        const r1 = sh.rows.length;
+        Object.entries(by).sort((a, b) => (a[0] === 'Not given') - (b[0] === 'Not given') || (k === 'section' ? a[0].localeCompare(b[0]) : b[1].length - a[1].length)).forEach(([g, ss], i) => {
+          const z = i % 2 === 1, p = ss.filter(s => s.pass), sgs = p.map(s => s.sgpa).filter(v => v != null);
+          sh.add([g === 'Not given' ? cell(g, WARN) : cell(g, { b: 1 }, z), cell(ss.length, N, z), cell(p.length, N, z), cell(ss.length - p.length, Object.assign({}, N, ss.length - p.length ? FAIL : null), z),
+            cell(pct(p.length, ss.length), Object.assign({ b: 1 }, PCT), z), cell(round(avg(sgs), 2), Object.assign({ b: 1 }, D2), z), cell(sgs.length ? Math.max(...sgs) : null, D2, z),
+            cell(p.filter(s => s.grade === 'O' || s.grade === 'A+').length, N, z), cell(avg(ss.map(s => s.pct).filter(v => v != null)) / 100, PCT, z)]);
+        });
+        sh.bar(4, r1, sh.rows.length - 1, '70AD47'); sh.bar(5, r1, sh.rows.length - 1, '6FA8DC');
+        sh.add([]);
+      }
+      clean(sh);
+    }
+
+    // ---------- 9. Subject toppers ----------
+    {
+      const sh = sheet('Subject Toppers', 'Top 3 students in every subject', [11, 36, 8, 17, 28, 8, 8, 8, 8], { tab: '7030A0' });
+      const hr = sh.head(['Code', 'Subject', 'Position', 'Register No', 'Name', 'Section', 'CIA', 'SEE', 'Total']);
+      codes.forEach((code, i) => {
+        const z = i % 2 === 1, e = subj(code).entries.filter(x => x.m.pass && x.m.total != null).sort((a, b) => b.m.total - a.m.total || (b.m.see || 0) - (a.m.see || 0)).slice(0, 3);
+        const r0 = sh.rows.length;
+        e.forEach((x, j) => { const md = medal(j + 1);
+          sh.add([cell(j ? null : code, { b: 1 }, z), cell(j ? null : subjName(code) || '–', { wrap: 1 }, z), cell(j + 1, Object.assign({ b: 1, fill: md }, N)), cell(x.st.usn, null, z), cell(x.st.name, { b: 1 }, z),
+            prof(x.st, 'section', z), cell(x.m.cia, N, z), cell(x.m.see, N, z), cell(x.m.total, Object.assign({ b: 1 }, N), z)]); });
+        if (e.length > 1) for (const c of [0, 1]) sh.merges.push([r0, c, sh.rows.length - 1, c]);
+      });
+      sh.freeze = { rows: hr + 1 };
+      clean(sh);
+    }
+
+    // ---------- extra analysis (simple styled tables) ----------
+    function table(name, title, head, widths, rows, o) {
+      const sh = sheet(name, title, widths, Object.assign({ tab: '7F7F7F' }, o));
+      const hr = sh.head(head); sh.heights[hr] = 30;
+      if (!rows.length) sh.add([cell('None', { i: 1, color: C.grey })]);
+      rows.forEach((r, i) => sh.add(r.map(v => v && typeof v === 'object' && 's' in v ? v : cell(v, typeof v === 'number' ? N : null, i % 2 === 1))));
+      sh.freeze = { rows: hr + 1 }; if (rows.length) sh.filterRow = hr;
+      return clean(sh);
+    }
+    if (I) {
+      table('Subject Statistics', 'Subject statistics – spread, CIA vs SEE and health', ['Code', 'Subject', 'Health', 'Students', 'Pass %', 'Mean', 'Median', 'SD', 'Q1', 'Q3', 'Max', 'Min', 'CIA–SEE r', 'CIA–SEE gap (pts)', 'Flags'],
+        [11, 34, 10, 9, 8, 8, 8, 7, 7, 7, 7, 7, 9, 10, 50],
+        codes.map(c => { const X = I.subjects[c], t = X.stats, x = subj(c);
+          return [c, subjName(c) || '–', cell(X.health, { Strong: PASS, Moderate: Object.assign({ b: 1, h: 'center' }, WARN, { i: 0 }), Low: Object.assign({ b: 1, h: 'center' }, FAIL) }[X.health]),
+            x.appeared, cell(x.passPct / 100, PCT), round(t.mean, 1), t.median, round(t.sd, 1), t.q1, t.q3, t.max, t.min, X.r != null ? round(X.r, 2) : '–', x.gap, cell(X.flags.join('; '), { wrap: 1, sz: 10 })]; }));
+      table('Borderline SEE', `Borderline SEE – within ${rules.borderline} marks of the pass mark`, ['Type', 'Register No', 'Name', 'Subject', 'CIA', 'SEE', 'Marks short / spare'], [20, 17, 28, 11, 7, 7, 12],
+        I.borderline.justFailed.map(b => [cell('Missed pass mark', FAIL), b.st.usn, b.st.name, b.m.code, b.m.cia, b.m.see, b.short])
+          .concat(I.borderline.justPassed.map(b => [cell('Scraped through', WARN), b.st.usn, b.st.name, b.m.code, b.m.cia, b.m.see, b.margin])));
+      table('Early Warning', 'Early warning – weak CIA in several subjects', ['Register No', 'Name', 'Section', 'Weak CIA subjects', 'Subjects', 'Result'], [17, 28, 8, 10, 60, 9],
+        I.atRisk.map(r => [r.st.usn, r.st.name, r.st.section || '–', r.weak.length, cell(r.weak.map(x => `${x.code} (${x.cia}/${x.ciaMax})`).join(', '), { wrap: 1 }), resultCell(r.st.pass)]));
+    }
+    const AT = A.attainment(R);
+    table('Course Attainment', `Course outcome attainment – target ${rules.attTarget}% of marks`, ['Code', 'Subject', 'Faculty', 'Students', 'CIA % reaching target', 'CIA level', 'SEE % reaching target', 'SEE level', 'Direct attainment', 'Target met'],
+      [11, 34, 26, 9, 11, 8, 11, 8, 10, 9],
+      Object.values(AT).map(x => [x.code, subjName(x.code) || '–', facultyFor(facRaw(x.code)) || '–', x.n, x.ciaPct, x.ciaLv, x.seePct, x.seeLv, x.direct, x.met ? cell('Yes', PASS) : cell('No', Object.assign({ b: 1, h: 'center' }, FAIL))]));
+    const P = A.reappear(R);
+    table('Re-appear Plan', 'Supplementary / re-appear list by subject', ['Day', 'Code', 'Subject', 'Register No', 'Name', 'Reason', 'CIA', 'SEE'], [6, 11, 34, 17, 28, 30, 7, 7],
+      P.subjects.flatMap(x => x.students.map(e => [x.day, x.code, subjName(x.code) || '–', e.st.usn, e.st.name, cell(A.REASON[e.m.status], FAIL), e.m.cia, e.m.see])));
+    table('All Marks', 'All marks – one row per student and subject (for pivot tables)', ['Register No', 'Name', 'Section', 'Seat Type', 'Gender', 'Code', 'Subject', 'CIA', 'SEE', 'Total', 'Grade Point', 'Credits', 'Credit Points', 'Status'],
+      [17, 28, 8, 17, 8, 11, 34, 7, 7, 7, 8, 8, 9, 22],
+      S.flatMap(s => s.marks.map(x => [s.usn, s.name, s.section || '', s.seat || '', s.gender || '', x.code, subjName(x.code), x.cia, x.see, x.total, x.gp, x.cr, x.cp, x.pass ? cell('Pass', PASS) : cell(A.REASON[x.status], FAIL)])));
+
+    // ---------- data notes ----------
+    {
+      const notes = [];
+      for (const [k, n] of missing) notes.push(['Student details', `${PROF[k]} is missing for ${n === S.length ? 'all ' + n : n + ' of ' + S.length} students.`, 'Add a “' + { section: 'Section', seat: 'Seat Type', gender: 'Gender', ug: 'UG Equivalent Course Type' }[k] + '” column to the Excel (one row per student) and upload again.']);
+      const noFac = codes.filter(c => !facRaw(c)), noName = codes.filter(c => !subjName(c));
+      if (noFac.length) notes.push(['Faculty', `No faculty name for ${noFac.length} subject(s): ${noFac.join(', ')}.`, 'Add them in Subjects setup (per section as “A: Dr X; B: Dr Y”).']);
+      if (noName.length) notes.push(['Subject names', `No subject name for ${noName.length} code(s): ${noName.join(', ')}.`, 'Add them in Subjects setup.']);
+      const probs = R.issues.filter(i => i.kind !== 'profile');
+      if (probs.length) notes.push(['Data check', `${probs.length} note(s) from the data check (${probs.filter(i => i.type === 'error').length} problem(s)).`, 'Open Data check in the app and download the error report for every cell in red / green.']);
+      if (R.issues.some(i => i.type === 'fix')) notes.push(['Corrections', '“Apply corrections” was chosen at upload: wrong totals were replaced with CIA + SEE.', 'The error report shows each old and new value.']);
+      const sh = sheet('Data Notes', 'Data notes – what is missing and how to fill it', [5, 18, 70, 60], { tab: notes.length ? 'BF8F00' : '70AD47', info: 'Missing details never stop the workbook: they are shown as “Not given” or “Not assigned” (yellow) in the other sheets.' });
+      sh.head(['#', 'Area', 'What is missing', 'How to fill it']);
+      if (!notes.length) sh.add([cell('', PASS), cell('All good', PASS), cell('Every student detail, faculty and subject name is present.', PASS), cell('', PASS)]);
+      notes.forEach((n, i) => { const r = sh.add([cell(i + 1, N), cell(n[0], { b: 1 }), cell(n[1], Object.assign({ wrap: 1 }, WARN, { i: 0 })), cell(n[2], { wrap: 1 })]); sh.heights[r] = 32; });
+      clean(sh);
+    }
+    out[0].active = true;
+    return out;
+  }
+
+  root.RAWorkbook = { sheets, facultyFor };
+  if (typeof module !== 'undefined') module.exports = root.RAWorkbook;
 })(typeof window !== 'undefined' ? window : globalThis);
 
 </script>
@@ -1456,7 +1910,7 @@ ${sheets.map((s, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Co
   let toastTimer = null;
   function toast(msg, kind) {
     const t = $('#toast'); t.textContent = msg; t.className = 'on ' + (kind || '');
-    clearTimeout(toastTimer); toastTimer = setTimeout(() => t.className = '', kind === 'bad' ? 6000 : 2500);
+    clearTimeout(toastTimer); toastTimer = setTimeout(() => t.className = '', kind === 'bad' || kind === 'warn' ? 8000 : 2500);
   }
   function showErr(e) { console.error(e); toast(e && e.message ? e.message : String(e), 'bad'); }
   const when = s => { if (!s) return '–'; const d = new Date(String(s).replace(' ', 'T') + 'Z'); return isNaN(d) ? s : d.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }); };
@@ -1594,8 +2048,9 @@ ${sheets.map((s, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Co
     XLSX.writeFile(wb, `${fileStem()} - ${t.opts.sheet || id}.xlsx`);
   }
   function fileStem() {
-    const m = R && R.meta || {};
-    return ['Result Analysis', m.program, m.semester ? 'Sem ' + m.semester : '', m.examYear].filter(Boolean).join(' ').replace(/[\\/:*?"<>|]/g, '-');
+    const m = R && R.meta || {}, cur = resultList.find(r => r.id === currentId);
+    const parts = [m.program, m.semester ? 'Sem ' + m.semester : '', m.examYear].filter(Boolean);
+    return ['Result Analysis', ...(parts.length ? parts : [cur ? cur.title : ''])].filter(Boolean).join(' ').replace(/[\\/:*?"<>|]/g, '-').slice(0, 120);
   }
 
   // filter controls
@@ -1666,6 +2121,8 @@ ${sheets.map((s, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Co
   // ---------- extraction report (shared by Upload preview and Data check) ----------
   // What each kind of note means, why it happens and what the app did about it
   const ISSUE_INFO = {
+    profile: { title: 'Student details missing (section, seat type, gender, UG course)', why: 'These details are not in result PDFs and are often left out of the Excel. They are needed for the Faculty-wise (section), Top 15 and group sheets of the analysis workbook.',
+      warn: 'Nothing is blocked: results are analysed and saved as normal, and the missing details show as “Not given” (highlighted) in the workbook. To fill them, add the columns Section, Seat Type, Gender and UG Equivalent Course Type to the Excel (one row per student) and upload it again.' },
     total: { title: 'Total does not equal CIA + SEE', why: 'The Total printed in the file is different from CIA + SEE. This usually means a wrong formula or a typing mistake in that column of the file.',
       fix: '“Apply corrections” was chosen: the app used CIA + SEE as the total and recalculated the grade point and credit points from the handbook rules. Check them in the error report (green cells).',
       error: 'Nothing has been changed: the totals in the file are used as they are. Download the error report to see every wrong cell in red, and what a correction would change in green, then choose below.' },
@@ -1693,8 +2150,8 @@ ${sheets.map((s, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Co
     const g = {};
     for (const i of X.issues) {
       const k = (i.kind || 'other') + '|' + i.type;
-      const x = g[k] = g[k] || { kind: i.kind || 'other', type: i.type, n: 0, usns: new Set(), codes: new Set(), sample: i };
-      x.n++; if (i.usn) x.usns.add(i.usn); if (i.code) x.codes.add(i.code);
+      const x = g[k] = g[k] || { kind: i.kind || 'other', type: i.type, n: 0, usns: new Set(), codes: new Set(), sample: i, msgs: [] };
+      x.n++; if (x.msgs.length < 6) x.msgs.push(i.msg); if (i.usn) x.usns.add(i.usn); if (i.code) x.codes.add(i.code);
     }
     return Object.values(g).sort((a, b) => KIND_ORDER[a.type] - KIND_ORDER[b.type] || b.n - a.n);
   }
@@ -1708,9 +2165,9 @@ ${sheets.map((s, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Co
       ${c.maxSno ? ok(c.gaps.length ? false : true, c.gaps.length ? `Serial numbers missing: ${c.gaps.join(', ')} <div class="why">${ISSUE_INFO.gaps.why} ${ISSUE_INFO.gaps.error}</div>` : `Serial numbers 1 – ${c.maxSno} all present, none skipped`) : ok(true, 'No serial-number column in this file – each USN counted once')}
       ${ok(c.missing ? false : true, c.missing ? `${c.missing} entries have a missing CIA or Total <div class="why">${ISSUE_INFO.missing.why} ${ISSUE_INFO.missing.error}</div>` : 'Every subject entry has its CIA and Total (blank SEE = absent)')}
       ${groups.length ? groups.map(x => { const info = ISSUE_INFO[x.kind] || {};
-        const codes = [...x.codes].sort(), who = `${x.usns.size} student${x.usns.size === 1 ? '' : 's'}` + (codes.length ? ` · subject${codes.length === 1 ? '' : 's'} ${codes.slice(0, 8).join(', ')}${codes.length > 8 ? ` +${codes.length - 8} more` : ''}` : '');
+        const codes = [...x.codes].sort(), who = !x.usns.size && !codes.length ? 'whole file' : `${x.usns.size} student${x.usns.size === 1 ? '' : 's'}` + (codes.length ? ` · subject${codes.length === 1 ? '' : 's'} ${codes.slice(0, 8).join(', ')}${codes.length > 8 ? ` +${codes.length - 8} more` : ''}` : '');
         return ok(x.type === 'error' ? false : x.type === 'fix' ? 'fix' : 'warn', `<b>${x.n} × ${esc(info.title || 'Other note')}</b> <span class="muted">(${esc(who)})</span>
-          <div class="why"><b>Why:</b> ${esc(info.why || x.sample.msg)}${info[x.type] ? ` <b>${x.type === 'fix' ? 'What the app did:' : 'What happens:'}</b> ${esc(info[x.type])}` : ''}<br><span class="muted">Example: ${esc(x.sample.usn || '')} ${esc(x.sample.code || '')} – ${esc(x.sample.msg)}</span></div>`); }).join('')
+          <div class="why"><b>Why:</b> ${esc(info.why || x.sample.msg)}${info[x.type] ? ` <b>${x.type === 'fix' ? 'What the app did:' : 'What happens:'}</b> ${esc(info[x.type])}` : ''}<br><span class="muted">${!x.usns.size ? x.msgs.map(esc).join('<br>') : `Example: ${esc(x.sample.usn || '')} ${esc(x.sample.code || '')} – ${esc(x.sample.msg)}`}</span></div>`); }).join('')
         : ok(true, 'Every printed Total, Grade Point, Credit Point, SGPA and Grade matches the pass rules (CIA ≥ ' + rules.ciaMinPct + '%, SEE ≥ ' + rules.seeMinPct + '%)')}`;
   }
   function issuesTable(X, id) {
@@ -1723,7 +2180,7 @@ ${sheets.map((s, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Co
   V.check = function () {
     const cur = resultList.find(r => r.id === currentId);
     let h = `<h2>Data check</h2><p class="sub">${cur ? `${esc(cur.title)} · uploaded by ${esc(cur.uploadedBy || '–')} on ${when(cur.uploadedAt)}` : ''}</p>
-      <div class="card"><div class="cardh"><h3>Extraction report</h3><button class="btn" data-errrep="current">⬇ Download error report (Excel)</button></div>${report(R)}
+      <div class="card"><div class="cardh"><h3>Extraction report</h3><span style="display:flex;gap:8px"><button class="btn primary" data-dlwb>⬇ Download analysis workbook</button><button class="btn" data-errrep="current">⬇ Download error report (Excel)</button></span></div>${report(R)}
       ${dataset && dataset.totalPolicy === 'calc' ? '<p class="note" style="margin-top:12px">“Apply corrections” was chosen when this result set was saved: wrong totals were replaced with CIA + SEE (marked ↻). The error report shows the old and new values.</p>' : ''}</div>`;
     if (R.issues.length) h += `<div class="card"><h3>Cross-check notes</h3>${issuesTable(R, 'issues')}</div>`;
     h += `<div class="card"><h3>Every extracted mark</h3><p class="sub">Compare any row with the original file. Search by USN, name or subject code.</p>
@@ -1984,7 +2441,7 @@ ${sheets.map((s, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Co
       .map(x => ({ label: subjName(x.code) || x.code, full: subjLabel(x.code), top: x.max, avg: x.avgTotal, low: x.min, go: 'subjects|sel|' + x.code }));
     const sg = I.sgpaStats;
     return `<div class="cardh" style="margin-bottom:6px"><div><h2>Overview</h2><p class="sub" style="margin:0">${esc(resultTitle())}</p></div>
-      <span style="display:flex;gap:8px"><span class="chip" data-view="exam">Exam office →</span><span class="chip" data-view="report">Official report →</span><span class="chip" data-view="insights">Research insights →</span></span></div>
+      <span style="display:flex;gap:8px;align-items:center"><button class="btn primary" data-dlwb>⬇ Download analysis workbook (Excel)</button><span class="chip" data-view="exam">Exam office →</span><span class="chip" data-view="report">Official report →</span><span class="chip" data-view="insights">Research insights →</span></span></div>
     <div class="tiles" style="margin-top:14px">
       ${tile('Students appeared', n, `${Object.keys(R.subjects).length} subjects`, 'students')}
       ${tile('Pass percentage', passPct.toFixed(1) + '%', `${pass.length} cleared all subjects`, 'passed')}
@@ -2327,7 +2784,7 @@ ${sheets.map((s, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Co
       <div class="tablewrap"><table><thead><tr><th>Code</th><th>Subject name</th><th>Faculty</th><th>Area</th><th class="num">CIA max</th><th class="num">SEE max</th><th class="num">Students</th></tr></thead><tbody>
       ${list.filter(c => ui.masterOnly === false || !R || inData.includes(c)).map(c => { const m = master[c] || {}; const S = R && R.subjects[c];
         return `<tr><td>${esc(c)}</td><td><input ${dis} class="inl" data-m="${esc(c)}|name" value="${esc(m.name || '')}" placeholder="Subject name"></td>
-        <td><input ${dis} class="inl" style="min-width:170px" data-m="${esc(c)}|faculty" value="${esc(m.faculty || '')}" placeholder="Faculty name"></td>
+        <td><input ${dis} class="inl" style="min-width:170px" data-m="${esc(c)}|faculty" value="${esc(m.faculty || '')}" placeholder="Faculty name, or A: Dr X; B: Dr Y" title="One name for all sections, or a name per section like  A: Dr X; B: Dr Y"></td>
         <td><select ${dis} class="inl" data-m="${esc(c)}|area">${areas.map(a => `<option ${((m.area || A.areaOf(c)) === a) ? 'selected' : ''}>${esc(a)}</option>`).join('')}</select></td>
         <td class="num"><input ${dis} type="number" class="inl n" data-m="${esc(c)}|ciaMax" value="${m.ciaMax || ''}" placeholder="${rules.ciaMax}"></td>
         <td class="num"><input ${dis} type="number" class="inl n" data-m="${esc(c)}|seeMax" value="${m.seeMax || ''}" placeholder="${rules.seeMax}"></td>
@@ -2539,7 +2996,7 @@ ${sheets.map((s, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Co
       const old = s.usn && by.get(s.usn);
       if (!old) { into.push(s); if (s.usn) by.set(s.usn, s); continue; }
       joined++;
-      for (const k of ['name', 'sno', 'sgpa', 'grade', 'totalCP']) if ((old[k] == null || old[k] === '') && s[k] != null && s[k] !== '') old[k] = s[k];
+      for (const k of ['name', 'sno', 'sgpa', 'grade', 'totalCP', 'section', 'seat', 'gender', 'ug']) if ((old[k] == null || old[k] === '') && s[k] != null && s[k] !== '') old[k] = s[k];
       for (const code of s.order) {
         const a = old.subjects[code], b = s.subjects[code];
         if (!a) { old.subjects[code] = b; old.order.push(code); continue; }
@@ -2718,51 +3175,17 @@ ${sheets.map((s, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Co
   // ---------- full export ----------
   function exportAll() {
     if (!R) return alert('Upload a result file first.');
-    const wb = XLSX.utils.book_new();
-    const add = (name, rows) => XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rows.length ? rows : [{ Note: 'None' }]), name.slice(0, 31));
-    const S = R.students, pass = S.filter(s => s.pass);
-    const sg = pass.map(s => s.sgpa).filter(v => v != null);
-    const m = R.meta;
-    add('Summary', [
-      ['Institution', m.institution], ['Program', m.program], ['Semester', m.semester], ['Exam', m.examType], ['Exam year', m.examYear],
-      ['Students', S.length], ['Passed all subjects', pass.length], ['With failures', S.length - pass.length],
-      ['Pass %', +(pass.length / S.length * 100).toFixed(2)], ['Average SGPA (passed)', sg.length ? +(sg.reduce((a, b) => a + b, 0) / sg.length).toFixed(2) : ''],
-      ['Highest SGPA', sg.length ? Math.max(...sg) : ''], ['Subject entries', R.completeness.entries], ['Cross-check notes', R.issues.length],
-      ['Pass rule', `CIA ≥ ${rules.ciaMinPct}% and SEE ≥ ${rules.seeMinPct}%`],
-    ].map(([k, v]) => ({ Item: k, Value: v == null ? '' : v })));
-    const allCodes = codes();
-    add('Students', S.map(s => Object.assign({ Rank: s.rank || '', 'S.No': s.sno, USN: s.usn, Name: s.name, Group: s.group, Result: s.pass ? 'Pass' : 'Fail', 'Failed subjects': s.failCount,
-      SGPA: s.sgpa, Grade: s.grade, '% marks': s.pct, Class: s.classDesc }, Object.fromEntries(allCodes.map(c => { const x = s.marks.find(y => y.code === c); return [c, x ? x.total : '']; })))));
-    const marks = []; for (const s of S) for (const x of s.marks) marks.push({ 'S.No': s.sno, USN: s.usn, Name: s.name, 'Subject code': x.code, 'Subject name': subjName(x.code), CIA: x.cia, SEE: x.see, Total: x.total, 'Grade point': x.gp, Credits: x.cr, 'Credit points': x.cp, Status: A.REASON[x.status] });
-    add('All marks', marks);
-    add('Passed students', pass.sort((a, b) => a.rank - b.rank).map(s => ({ Rank: s.rank, USN: s.usn, Name: s.name, Group: s.group, SGPA: s.sgpa, Grade: s.grade, '% marks': s.pct, Class: s.classDesc })));
-    add('Failed students', S.filter(s => !s.pass).map(s => ({ USN: s.usn, Name: s.name, Group: s.group, 'No. failed': s.failCount, 'Failed subjects': s.failed.map(x => `${x.code} (CIA ${fmt(x.cia)}, SEE ${fmt(x.see)} – ${A.REASON[x.status]})`).join('; ') })));
-    const sup = []; for (const s of S) for (const x of s.failed) sup.push({ USN: s.usn, Name: s.name, 'Subject code': x.code, 'Subject name': subjName(x.code), CIA: x.cia, SEE: x.see, Total: x.total, Reason: A.REASON[x.status] });
-    add('Supplementary list', sup);
-    add('Subject analysis', Object.values(R.subjects).sort((a, b) => a.code.localeCompare(b.code)).map(x => Object.assign({ Code: x.code, Name: subjName(x.code), Area: x.area, Credits: x.credits, Students: x.appeared, Passed: x.passed, Failed: x.failed,
-      'Pass %': x.passPct, 'Avg CIA': x.avgCIA, 'Avg SEE': x.avgSEE, 'Avg total': x.avgTotal, 'Std dev': x.sd, Highest: x.max, Lowest: x.min, 'CIA %': x.ciaPct, 'SEE %': x.seePct, 'CIA-SEE gap': x.gap }, x.bands)));
-    const tops = []; for (const x of Object.values(R.subjects)) x.entries.filter(e => e.m.pass).sort((a, b) => b.m.total - a.m.total).slice(0, 3).forEach((e, i) => tops.push({ Subject: x.code, Name: subjName(x.code), Position: i + 1, USN: e.st.usn, Student: e.st.name, Total: e.m.total }));
-    add('Subject toppers', tops);
-    const g = {}; for (const s of S) { (g[s.group] = g[s.group] || []).push(s); }
-    add('Groups', Object.entries(g).map(([k, ss]) => { const p = ss.filter(s => s.pass), v = p.map(s => s.sgpa).filter(x => x != null); return { Group: k, Students: ss.length, Passed: p.length, Failed: ss.length - p.length, 'Pass %': +(p.length / ss.length * 100).toFixed(1), 'Avg SGPA': v.length ? +(v.reduce((a, b) => a + b, 0) / v.length).toFixed(2) : '' }; }));
-    const lv = { advanced: 'Advanced', average: 'Average', slow: 'Slow' };
-    add('Learner levels', S.map(s => ({ USN: s.usn, Name: s.name, Group: s.group, '% marks': s.pct, SGPA: s.sgpa, Failed: s.failCount, Level: lv[s.learner] })));
-    add('Subject statistics', Object.values(R.subjects).sort((a, b) => a.code.localeCompare(b.code)).map(x => { const X = I.subjects[x.code], t = X.stats; return { Code: x.code, Name: subjName(x.code), Health: X.health,
-      Students: x.appeared, 'Pass %': x.passPct, Mean: t.mean, Median: t.median, SD: t.sd, Skew: t.skew, Q1: t.q1, Q3: t.q3, Max: t.max, Min: t.min, 'Performance index': X.pi, 'CIA-SEE r': X.r, 'CIA-SEE gap': x.gap, Flags: X.flags.join('; ') }; }));
-    add('Borderline SEE', I.borderline.justFailed.map(b => ({ Type: 'Missed pass mark', USN: b.st.usn, Name: b.st.name, Subject: b.m.code, CIA: b.m.cia, SEE: b.m.see, 'Marks short / spare': b.short }))
-      .concat(I.borderline.justPassed.map(b => ({ Type: 'Scraped through', USN: b.st.usn, Name: b.st.name, Subject: b.m.code, CIA: b.m.cia, SEE: b.m.see, 'Marks short / spare': b.margin }))));
-    add('Early warning', I.atRisk.map(r => ({ USN: r.st.usn, Name: r.st.name, 'Weak CIA subjects': r.weak.length, Subjects: r.weak.map(m => `${m.code} (${m.cia}/${m.ciaMax})`).join(', '), Result: r.st.pass ? 'Pass' : 'Fail' })));
-    const AT = A.attainment(R), P = A.reappear(R);
-    add('Course attainment', Object.values(AT).map(x => ({ Code: x.code, Name: subjName(x.code), Faculty: facultyOf(x.code), Students: x.n, 'CIA % reaching target': x.ciaPct, 'CIA level': x.ciaLv, 'SEE % reaching target': x.seePct, 'SEE level': x.seeLv, 'Direct attainment': x.direct, 'Target met': x.met ? 'Yes' : 'No' })));
-    add('Faculty report', facultyRows().map(r => ({ Faculty: r.fac, Subjects: r.codes.join(', '), Students: r.entries, 'Pass %': r.passPct, 'Avg % marks': r.avg, 'Performance index': r.pi, Attainment: r.att, 'Low-health subjects': r.low })));
-    add('Re-appear plan', P.subjects.flatMap(x => x.students.map(e => ({ Day: x.day, Code: x.code, Subject: subjName(x.code), USN: e.st.usn, Name: e.st.name, Reason: A.REASON[e.m.status], CIA: e.m.cia, SEE: e.m.see }))));
-    add('Data check', R.issues.map(i => ({ Type: i.type, USN: i.usn || '', Subject: i.code || '', Note: i.msg })));
-    XLSX.writeFile(wb, fileStem() + '.xlsx');
+    const sheets = RAWorkbook.sheets({ R, I, A, rules, subjName, faculty: facultyOf });
+    RAXlsx.download(sheets, fileStem() + '.xlsx');
+    const gaps = R.issues.filter(i => i.kind === 'profile');
+    if (gaps.length) toast(`Workbook downloaded. Some student details are missing (${gaps.map(i => ({ section: 'section', seat: 'seat type', gender: 'gender', ug: 'UG course' }[i.field])).join(', ')}) – they show as “Not given”. See the Data notes sheet.`, 'warn');
+    else toast('Analysis workbook downloaded.');
   }
 
   // ---------- events ----------
   document.addEventListener('click', e => {
     if (e.target.closest('[data-print]')) { window.print(); return; }
+    if (e.target.closest('[data-dlwb]')) { exportAll(); return; }
     const er = e.target.closest('[data-errrep]');
     if (er) { const ds = er.dataset.errrep === 'pending' ? pending : dataset; if (ds) { const cur = resultList.find(r => r.id === currentId);
       errorReport(ds, er.dataset.errrep === 'pending' ? (ds.files || []).map(f => f.name).join(', ') || 'Upload' : (cur ? cur.title : 'Result set')); } return; }

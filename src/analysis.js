@@ -46,7 +46,8 @@
     }
 
     for (const s of dataset.students) {
-      const st = { sno: s.sno, usn: s.usn || '', name: s.name || '', marks: [], sheetSgpa: s.sgpa, sheetGrade: s.grade, totalCP: s.totalCP, file: s.file || '' };
+      const st = { sno: s.sno, usn: s.usn || '', name: s.name || '', marks: [], sheetSgpa: s.sgpa, sheetGrade: s.grade, totalCP: s.totalCP, file: s.file || '',
+        section: s.section || '', seat: s.seat || '', gender: s.gender || '', ug: s.ug || '' };
       if (!s.usn) issues.push({ type: 'error', kind: 'usn', field: 'usn', usn: '', msg: `S.No ${s.sno}: USN not found` });
       if (!s.name) issues.push({ type: 'warn', kind: 'name', field: 'name', usn: s.usn, msg: `Name not found` });
       for (const code of s.order) {
@@ -178,6 +179,15 @@
       if (lacks.length) missing.push({ usn: s.usn, code: m.code, fields: lacks, msg: `No ${lacks.join(', ').toUpperCase()} found for this subject` });
     }
     if (gaps.length) issues.unshift({ type: 'error', kind: 'gaps', msg: `Serial numbers missing from the file: ${gaps.join(', ')}` });
+    // student details used by the analysis workbook (section, seat type, gender, UG course): report what is missing, never stop
+    const PROF = { section: 'Section', seat: 'Seat type', gender: 'Gender', ug: 'UG / graduation course' };
+    for (const k in PROF) {
+      const miss = students.filter(s => !s[k]);
+      if (!miss.length || !students.length) continue;
+      issues.push({ type: 'warn', kind: 'profile', field: k, msg: miss.length === students.length
+        ? `${PROF[k]} is not in the uploaded file for any student. Sheets that group students by it will show “Not given”.`
+        : `${PROF[k]} is missing for ${miss.length} of ${students.length} students: ${miss.slice(0, 12).map(s => s.usn).join(', ')}${miss.length > 12 ? ` and ${miss.length - 12} more` : ''}.` });
+    }
     for (const x of missing) issues.push(Object.assign({ type: 'error', kind: 'missing' }, x));
 
     return { students, subjects, issues, rules, meta: dataset.meta || {}, files: dataset.files || [],
