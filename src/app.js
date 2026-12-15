@@ -131,7 +131,7 @@
     const c = size / 2, w = 11, gap = 7;
     const arcs = items.map((it, i) => {
       const r = c - w / 2 - i * (w + gap) - 2, len = 2 * Math.PI * r, v = Math.max(0, Math.min(100, it.v || 0));
-      return `<circle cx="${c}" cy="${c}" r="${r}" fill="none" stroke="rgba(255,255,255,.06)" stroke-width="${w}"/>
+      return `<circle cx="${c}" cy="${c}" r="${r}" fill="none" style="stroke:var(--ring-bg)" stroke-width="${w}"/>
         <circle cx="${c}" cy="${c}" r="${r}" fill="none" stroke="${it.color}" stroke-width="${w}" stroke-linecap="round"
           stroke-dasharray="${(len * v / 100).toFixed(2)} ${len.toFixed(2)}" transform="rotate(-90 ${c} ${c})"><title>${esc(it.label)}: ${fmt(it.v, 1)}%</title></circle>`;
     }).join('');
@@ -148,7 +148,7 @@
   }
   // Topper / average / lowest pill rows on a 0-100 scale
   function pillRows(rows) {
-    return `<div class="legend"><span><i style="background:#2f7bff"></i>Topper</span><span><i style="background:#c9d4e3"></i>Average</span><span><i style="background:#6cb6ff"></i>Lowest</span></div>
+    return `<div class="legend"><span><i style="background:#0f8a6c"></i>Topper</span><span><i style="background:#f6b48c"></i>Average</span><span><i style="background:#8fd9c2"></i>Lowest</span></div>
     ${rows.map(r => {
       const lo = Math.max(0, r.low), av = Math.max(lo, r.avg), tp = Math.max(av, r.top);
       const seg = (cls, a, b, v) => `<div class="pseg ${cls}" style="left:calc(${a}% + ${a ? 2 : 0}px);width:calc(${Math.max(b - a, 0)}% - ${a ? 2 : 0}px)">${fmt(v, 0)}</div>`;
@@ -163,11 +163,11 @@
     return `<div class="scard" data-go="subjects|sel|${esc(code)}">
       <div class="t"><b>${esc(subjName(code) || code)}</b>${healthTag(X.health)}</div>
       <div class="s">${subjName(code) ? esc(code) + ' · ' : ''}${esc(S.area)} · pass ${S.passPct.toFixed(1)}% · average ${fmt(X.stats.mean, 1)} / 100</div>
-      <div class="ringwrap" style="gap:18px">${rings([{ label: 'Pass %', v: S.passPct, color: '#2f7bff' }, { label: 'Average', v: X.stats.mean, color: '#4aa3ff' }, { label: 'Performance index', v: X.pi, color: '#9fd0ff' }], 104)}
+      <div class="ringwrap" style="gap:18px">${rings([{ label: 'Pass %', v: S.passPct, color: '#0f8a6c' }, { label: 'Average', v: X.stats.mean, color: '#f08a4b' }, { label: 'Performance index', v: X.pi, color: '#8fd0c0' }], 104)}
         <div class="dlist" style="border:0;padding:0;flex:1">
-          <div><i style="background:#2f7bff"></i><b>${S.passPct.toFixed(0)}%</b>Pass rate (${S.passed}/${S.appeared})</div>
-          <div><i style="background:#4aa3ff"></i><b>${fmt(X.stats.mean, 0)}</b>Average total</div>
-          <div><i style="background:#9fd0ff"></i><b>${fmt(X.pi, 0)}</b>Performance index</div></div></div>
+          <div><i style="background:#0f8a6c"></i><b>${S.passPct.toFixed(0)}%</b>Pass rate (${S.passed}/${S.appeared})</div>
+          <div><i style="background:#f08a4b"></i><b>${fmt(X.stats.mean, 0)}</b>Average total</div>
+          <div><i style="background:#8fd0c0"></i><b>${fmt(X.pi, 0)}</b>Performance index</div></div></div>
       ${X.flags.length ? `<div class="flags">⚑ ${esc(X.flags.join(' · '))}</div>` : ''}
       <div class="chips" style="margin-top:12px"><span class="chip static">◷ ${S.appeared} students</span><span class="chip static">◎ ${fmt(S.credits)} credits</span><span class="chip static">▲ Top ${fmt(S.max)}</span></div></div>`;
   }
@@ -242,6 +242,49 @@
     return v;
   }
   const NEEDS_DATA = new Set(['overview', 'insights', 'exam', 'faculty', 'report', 'students', 'passed', 'failed', 'subjects', 'toppers', 'groups', 'ciasee', 'check']);
+  // ---------- icons, brand mark, opening animation ----------
+  const STILL = window.matchMedia('(prefers-reduced-motion: reduce)');
+  const BRAND = '<svg class="brandmark" viewBox="0 0 26 26" fill="none" stroke="currentColor" stroke-width="4.2" stroke-linecap="round" aria-hidden="true"><path d="M5 20.5v-4M13 20.5v-9M21 20.5v-15"/></svg>';
+  const ICONS = {
+    results: 'M3.5 7a2 2 0 0 1 2-2h4l2 2.5h7a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z', upload: 'M12 16V4.5M7.5 9 12 4.5 16.5 9M4.5 15.5v2a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-2',
+    compare: 'M8 4.5v15M16 4.5v15M8 8H4.5M8 12H4.5M19.5 12H16M19.5 16H16', overview: 'M4.5 4.5h6v6h-6zM13.5 4.5h6v6h-6zM4.5 13.5h6v6h-6zM13.5 13.5h6v6h-6z',
+    insights: 'M9.5 18.5h5M10 21h4M12 3.5a6 6 0 0 0-3.5 10.9c.6.5 1 1.1 1 1.9h5c0-.8.4-1.4 1-1.9A6 6 0 0 0 12 3.5z', subjects: 'M5 5.5A2 2 0 0 1 7 3.5h12v14H7a2 2 0 0 0-2 2zM5 19.5a1.5 1.5 0 0 0 1.5 1H19v-3',
+    ciasee: 'M5 19.5v-7M10 19.5V8M15 19.5v-5M20 19.5V4.5', students: 'M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM2.5 20c0-3.6 2.9-6 6.5-6s6.5 2.4 6.5 6M16 4.5a3.5 3.5 0 0 1 0 6.5M18 14.5c2.2.8 3.5 2.800 3.5 5.500',
+    passed: 'M12 20.500a8.500 8.500 0 1 0 0-17 8.500 8.500 0 0 0 0 17zM8.500 12.200l2.400 2.400 4.600-5', failed: 'M12 20.500a8.500 8.500 0 1 0 0-17 8.500 8.500 0 0 0 0 17zM9.300 9.300l5.400 5.400M14.700 9.300l-5.400 5.400',
+    toppers: 'M8 4.500h8V10a4 4 0 0 1-8 0zM8 6H4.500c0 3 1.300 4.500 3.700 4.700M16 6h3.500c0 3-1.300 4.500-3.700 4.700M12 14v3.500M8.500 20h7', groups: 'M12 4 3.500 8.500 12 13l8.500-4.500zM3.500 12.500 12 17l8.500-4.500M3.500 16.500 12 21l8.500-4.500',
+    exam: 'M8 5H6a1.500 1.500 0 0 0-1.500 1.500v13A1.500 1.500 0 0 0 6 21h12a1.500 1.500 0 0 0 1.500-1.500v-13A1.500 1.500 0 0 0 18 5h-2M8.500 3.500h7v3h-7zM8.500 11.500h7M8.500 15.500h4.500', faculty: 'M12 5 2.500 9.500 12 14l9.500-4.500zM6.500 11.500v5c1.500 1.500 3.300 2.200 5.500 2.200s4-.7 5.500-2.200v-5',
+    report: 'M6 3.500h8l4.500 4.500v12.500H6zM14 3.500V8h4.500M9 12.500h6M9 16h6', check: 'M12 3.500 5 6.200v5.300c0 4.300 2.900 7.300 7 9 4.100-1.700 7-4.700 7-9V6.200zM9 12l2.200 2.200L15.200 10',
+    master: 'M4.500 7h9M17.500 7h2M4.500 12h2M10.500 12h9M4.500 17h7M15.500 17h4M15.500 9a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM8.500 14a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM13.500 19a2 2 0 1 0 0-4 2 2 0 0 0 0 4z', users: 'M10 11a3.500 3.500 0 1 0 0-7 3.500 3.500 0 0 0 0 7zM3.500 20c0-3.600 2.900-6 6.500-6 1.300 0 2.500.3 3.500.9M18 14.500v6M15 17.500h6',
+    pin: 'M4.500 5h15v14h-15zM9.500 5v14M13 12h4M15 10l2 2-2 2',
+  };
+  const icon = k => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${ICONS[k] || ICONS.report}"/></svg>`;
+  const nice = n => String(n || '').toLowerCase().replace(/(^|[\s.'-])([a-z])/g, (_, a, b) => a + b.toUpperCase());
+  const initials = n => { const w = String(n || '?').trim().split(/\s+/).filter(x => x.length > 1); const u = w.length ? w : [String(n || '?')]; return (u[0][0] + (u.length > 1 ? u[u.length - 1][0] : '')).toUpperCase(); };
+  const avatar = (n, i) => `<span class="av a${i % 4}" aria-hidden="true">${esc(initials(n))}</span>`;
+  // digits roll up to their value, then the plain text is put back
+  function rollDigits(root) {
+    if (STILL.matches) return;
+    root.querySelectorAll('.tile .v,.bignum,.huge [data-roll],.lcard .n').forEach(el => {
+      const txt = el.textContent; if (el.children.length || !/\d/.test(txt) || txt.length > 9) return;
+      el.setAttribute('aria-label', txt);
+      el.innerHTML = [...txt].map(ch => /\d/.test(ch) ? `<span class="rl"><span data-d="${ch}">${'0123456789'.split('').map(d => `<i>${d}</i>`).join('')}</span></span>` : esc(ch)).join('');
+      setTimeout(() => el.querySelectorAll('[data-d]').forEach((x, i) => { x.style.transitionDelay = i * 70 + 'ms'; x.style.transform = `translateY(-${x.dataset.d}em)`; }), 180);
+      setTimeout(() => { if (el.isConnected) { el.textContent = txt; el.removeAttribute('aria-label'); } }, 1900);
+    });
+  }
+  let lastShown = '', enterTimer = null;
+  function enterPage() {   // only when a different page or result set opens, not while filtering
+    const key = view + '|' + currentId, main = $('#main');
+    if (key === lastShown) return;
+    lastShown = key; main.classList.remove('enter'); void main.offsetWidth; main.classList.add('enter'); rollDigits(main);
+    clearTimeout(enterTimer); enterTimer = setTimeout(() => main.classList.remove('enter'), 1900);
+  }
+  function splash() {
+    if (STILL.matches || $('#splash')) return;
+    const d = document.createElement('div'); d.id = 'splash'; d.setAttribute('aria-hidden', 'true');
+    d.innerHTML = `<div>${BRAND}Result Analyzer</div>`; document.body.append(d);
+    setTimeout(() => d.remove(), 1450);
+  }
   function renderNav() {
     const c = { results: resultList.length };
     if (R) {
@@ -250,8 +293,16 @@
       c.check = R.issues.length ? R.issues.length + ' ⚠' : '✓';
     }
     if (pending) c.upload = '1 new';
-    $('#nav').innerHTML = views().map(v => typeof v === 'string' ? `<div class="navh">${esc(v.slice(1))}</div>` :
-      `<a class="${view === v[0] ? 'on' : ''}" data-view="${v[0]}">${esc(v[1])}${c[v[0]] != null ? `<span class="cnt">${c[v[0]]}</span>` : ''}</a>`).join('');
+    const nav = $('#nav'), was = nav.querySelector('.mk'), from = was ? was.offsetTop : null, scroll = nav.scrollTop;
+    nav.innerHTML = `<div class="logo">${BRAND}<b>Result Analyzer</b></div><span class="mk"></span>` + views().map(v => typeof v === 'string' ? `<div class="navh">${esc(v.slice(1))}</div>` :
+      `<a href="#" class="${view === v[0] ? 'on' : ''}" ${view === v[0] ? 'aria-current="page"' : ''} data-view="${v[0]}">${icon(v[0])}<span class="lb">${esc(v[1])}</span>${c[v[0]] != null ? `<span class="cnt">${c[v[0]]}</span>` : ''}</a>`).join('')
+      + `<button type="button" class="pin" data-pin>${icon('pin')}<span class="lb">${document.documentElement.dataset.nav === 'open' ? 'Collapse menu' : 'Keep menu open'}</span></button>`;
+    nav.scrollTop = scroll;
+    const on = nav.querySelector('a.on'), mk = nav.querySelector('.mk');
+    if (on) {
+      mk.style.top = on.offsetTop + 'px'; mk.style.height = on.offsetHeight + 'px';
+      if (from != null && from !== on.offsetTop && !STILL.matches && mk.animate) mk.animate([{ transform: `translateY(${from - on.offsetTop}px)` }, { transform: 'none' }], { duration: 420, easing: 'cubic-bezier(.3,1.25,.5,1)' });
+    } else mk.style.display = 'none';
     const m = R && R.meta || {};
     $('#meta').textContent = R ? [m.institution, m.program, m.semester && 'Semester ' + m.semester, m.examType, m.examYear].filter(Boolean).join(' · ') + `  ·  ${R.students.length} students` : '';
   }
@@ -273,6 +324,7 @@
       return;
     }
     $('#main').innerHTML = V[view]();
+    enterPage();
     if (V[view + 'After']) V[view + 'After']();
   }
   function go(v, filters) { view = v; if (filters) { U(v); Object.assign(ui[v], filters); } render(); window.scrollTo(0, 0); }
@@ -665,7 +717,7 @@
     const fields = mode === 'login' ? f('aUser', 'Username', 'text', 'username', 'autofocus') + f('aPass', 'Password', 'password', 'current-password')
       : mode === 'setup' ? f('aName', 'Your full name', 'text', 'name', 'autofocus') + f('aUser', 'Username', 'text', 'username', 'pattern="[A-Za-z0-9._\\-]{3,50}"') + f('aPass', 'Password (8+ characters, letters and numbers)', 'password', 'new-password', 'minlength="8"') + f('aPass2', 'Repeat password', 'password', 'new-password')
       : f('aCur', 'Temporary password', 'password', 'current-password', 'autofocus') + f('aPass', 'New password (8+ characters, letters and numbers)', 'password', 'new-password', 'minlength="8"') + f('aPass2', 'Repeat new password', 'password', 'new-password');
-    a.innerHTML = `<form class="authbox" id="authForm"><div class="brand">Result Analyzer</div><h2>${T[0]}</h2><p class="sub">${T[1]}</p>${fields}
+    a.innerHTML = `<form class="authbox" id="authForm"><div class="brand">${BRAND}Result Analyzer</div><h2>${T[0]}</h2><p class="sub">${T[1]}</p>${fields}
       <div class="err" id="authErr">${esc(msg || '')}</div><button class="btn primary" type="submit">${T[2]}</button>
       ${mode === 'change' ? '<button type="button" class="btn" id="authOut">Sign out</button>' : ''}</form>`;
     const err = t => $('#authErr').textContent = t;
@@ -691,13 +743,13 @@
       if (me.mustChange) return showAuth('change');
       await enterApp();
     } catch (e) {
-      $('#auth').innerHTML = `<div class="authbox"><div class="brand">Result Analyzer</div><h2>Cannot reach the server</h2><p class="sub">Make sure the Result Analyzer server is running, then reload this page.</p></div>`;
+      $('#auth').innerHTML = `<div class="authbox"><div class="brand">${BRAND}Result Analyzer</div><h2>Cannot reach the server</h2><p class="sub">Make sure the Result Analyzer server is running, then reload this page.</p></div>`;
     }
   }
   async function enterApp() {
     const [subs, rl, list] = await Promise.all([api('GET', '/api/subjects'), api('GET', '/api/rules'), api('GET', '/api/results')]);
     master = withHandbook(subs || {}); rules = Object.assign({}, A.DEFAULT_RULES, rl || {}); resultList = list || [];
-    $('#auth').hidden = true; document.body.classList.remove('locked');
+    splash(); $('#auth').hidden = true; document.body.classList.remove('locked');
     const saved = +localStorage.getItem(LS_CUR);
     const pick = resultList.find(r => r.id === saved) || resultList[0];
     currentId = null; dataset = null; reanalyze();
@@ -727,37 +779,69 @@
     const topRows = subs.filter(x => !/^\d{2}[A-Z]+8/.test(x.code) || subs.length < 8).sort((a, b) => a.avgTotal - b.avgTotal).slice(0, 8)
       .map(x => ({ label: subjName(x.code) || x.code, full: subjLabel(x.code), top: x.max, avg: x.avgTotal, low: x.min, go: 'subjects|sel|' + x.code }));
     const sg = I.sgpaStats;
-    return `<div class="card dlcard"><div><b>📊 Full analysis workbook (Excel)</b><div class="muted">Master Data · Failed Students · Subject Wise · Result Grade Wise · Top 15 · Faculty Wise · BIP · Group Analysis · Subject Toppers and more, colour-coded. Missing details are left blank and listed in “Data Notes”.</div></div><button class="btn primary" data-dlwb>⬇ Download workbook</button></div>
-    <div class="cardh" style="margin-bottom:6px"><div><h2>Overview</h2><p class="sub" style="margin:0">${esc(resultTitle())}</p></div>
-      <span style="display:flex;gap:8px;align-items:center"><span class="chip" data-view="exam">Exam office →</span><span class="chip" data-view="report">Official report →</span><span class="chip" data-view="insights">Research insights →</span></span></div>
-    <div class="tiles" style="margin-top:14px">
-      ${tile('Students appeared', n, `${Object.keys(R.subjects).length} subjects`, 'students')}
-      ${tile('Pass percentage', passPct.toFixed(1) + '%', `${pass.length} cleared all subjects`, 'passed')}
-      ${tile('With failures', fail, `${S.reduce((a, s) => a + s.failCount, 0)} failed subject entries`, 'failed')}
-      ${tile('Average SGPA', fmt(sg.mean, 2), `median ${fmt(sg.median, 2)} · SD ${fmt(sg.sd, 2)}`)}
-      ${tile('Distinction & above', dist, `${(dist / n * 100).toFixed(1)}% scored 70%+`, 'passed')}
-      ${tile('Advanced learners', L.advanced.length, `${L.slow.length} slow learners`, 'insights')}
+    const o = U('overview', {}); if (!['fail', 'border', 'risk'].includes(o.att)) o.att = 'fail'; if (o.stat !== 'subjects') o.stat = 'students';
+    // marks bands
+    const first = S.filter(s => s.pass && s.pct >= 60 && s.pct < 70).length;
+    const bands = [['70% +', dist, '#0f8a6c'], ['60–70%', first, '#7fcdb6'], ['Below 60%', pass.length - dist - first, '#c3b59a'], ['Not cleared', fail, '#e8793a']].filter(x => x[1]);
+    // CIA / SEE averages over every mark that has both
+    let ci = 0, cm = 0, se = 0, sm = 0;
+    S.forEach(s => s.marks.forEach(m => { const x = R.subjects[m.code]; if (x && typeof m.cia === 'number' && typeof m.see === 'number') { ci += m.cia; cm += x.ciaMax; se += m.see; sm += x.seeMax; } }));
+    const imp = cm && sm ? [['CIA', ci / cm * 100], ['Overall', (ci + se) / (cm + sm) * 100], ['SEE', se / sm * 100]] : [];
+    const tops = S.filter(s => s.rank).sort((a, b) => a.rank - b.rank).slice(0, 6);
+    const clean = subs.filter(x => x.passed === x.appeared).length;
+    const [num, den, cap] = o.stat === 'students' ? [pass.length, n, 'students cleared all'] : [clean, subs.length, 'subjects with no failures'];
+    const fill = den ? Math.floor(num / den * 40) : 0;
+    const most = grades.slice().sort((a, b) => gc[b] - gc[a])[0];
+    const thumb = x => `<svg width="66" height="66" viewBox="0 0 66 66" role="img" aria-label="${x.passPct.toFixed(0)}% passed"><circle cx="33" cy="33" r="27" fill="none" stroke="rgba(255,255,255,.65)" stroke-width="6"/><circle cx="33" cy="33" r="27" fill="none" stroke="#0f8a6c" stroke-width="6" stroke-linecap="round" stroke-dasharray="${(x.passPct * 1.6965).toFixed(1)} 170" transform="rotate(-90 33 33)"/><text x="33" y="37.500" text-anchor="middle" font-size="13" font-weight="600" fill="currentColor">${Math.floor(x.passPct)}%</text></svg>`;
+    const list = { fail: S.filter(s => !s.pass).sort((a, b) => b.failCount - a.failCount).map(s => ({ s, d: `${s.failCount} subject${s.failCount === 1 ? '' : 's'} not cleared: ${s.failed.map(m => m.code).join(', ')}` })),
+      border: I.borderline.justFailed.map(r => ({ s: r.st, d: `${r.m.code}: short by ${fmt(r.short)} in SEE` })),
+      risk: I.atRisk.map(r => ({ s: r.st, d: `Weak internals in ${r.weak.length} subjects` })) };
+    const more = { fail: 'failed', border: 'insights|tab|border', risk: 'insights|tab|risk' }[o.att], shown = list[o.att];
+    const words = `${pass.length} of ${n} students`.split(' ').concat('*cleared*', 'every', 'subject');
+    return `<div class="ov"><div class="ov-main">
+      <section class="card hero"><div class="ht"><h2 aria-label="${pass.length} of ${n} students cleared every subject">${words.map((w, i) => `<span style="--i:${i}">${w[0] === '*' ? `<em>${w.slice(1, -1)}</em>` : w}</span>`).join(' ')}</h2>
+        <p>${esc(resultTitle())} · ${subs.length} subjects. The Excel workbook has the master data, failed students, subject-wise, grade-wise, top 15, faculty-wise and more.</p></div>
+        <button class="btn hot" data-dlwb>⬇ Download workbook</button>
+        ${tops.length ? `<div class="avs"><div>${tops.slice(0, 4).map((s, i) => avatar(s.name, i)).join('')}</div><span class="hpill">Top SGPA ${fmt(tops[0].sgpa, 2)}</span></div>` : ''}</section>
+      <section class="card c-top"><div class="cardh"><h3>Top students</h3><span class="chip" data-view="toppers">All ranks</span></div>
+        <div class="people">${tops.map((s, i) => `<button class="person" data-stu="${esc(s.usn)}" title="${esc(s.name)}">${avatar(s.name, i)}<b>${esc(nice(s.name))}</b><small>SGPA ${fmt(s.sgpa, 2)}</small></button>`).join('') || '<p class="muted">No ranked students.</p>'}</div></section>
+      <section class="card c-cls"><div class="cardh"><h3>Average marks</h3><span class="chip" data-go="insights|tab|naac">Classes</span></div>
+        <div class="huge"><span data-roll>${fmt(I.pctStats.mean, 1)}</span><small>%</small></div>
+        <div class="split4">${bands.map(x => `<i style="flex:${x[1]} 0 0;background:${x[2]}" data-tip="${x[0]}: ${x[1]} students"></i>`).join('')}</div>
+        <div class="lg4">${bands.map(x => `<span><i style="background:${x[2]}"></i><b>${x[1]}</b> ${x[0]}</span>`).join('')}</div>
+        <p class="muted" style="margin:14px 0 0;font-size:12px">Average SGPA <b style="color:var(--text)">${fmt(sg.mean, 2)}</b> · median ${fmt(sg.median, 2)} · SD ${fmt(sg.sd, 2)}</p></section>
+      <section class="card c-imp"><div class="cardh"><h3>CIA vs SEE</h3><span class="chip" data-view="ciasee" aria-label="Open CIA vs SEE">→</span></div>
+        ${imp.length ? `<div class="imp">${imp.map(([l, v], i) => `<div class="${i === 1 ? 'mid' : ''}" data-tip="${l}: ${v.toFixed(1)}% average"><b>${v.toFixed(0)}%</b><i style="height:${(v * .74).toFixed(1)}%"></i>${l}</div>`).join('')}</div>` : '<p class="muted">No CIA and SEE marks in this result set.</p>'}</section>
+      <section class="card c-stat"><div class="cardh"><h3>Statistics</h3><div class="seg noprint"><button class="${o.stat === 'students' ? 'on' : ''}" data-seg="overview|stat|students">Students</button><button class="${o.stat === 'subjects' ? 'on' : ''}" data-seg="overview|stat|subjects">Subjects</button></div></div>
+        <div class="frac"><div class="huge"><span data-roll>${num}</span></div><span class="bar"></span><div class="huge"><span data-roll>${den}</span></div><span class="muted">${cap}</span></div>
+        <div class="ticks" aria-hidden="true">${Array.from({ length: 40 }, (_, i) => `<i class="${i < fill ? 'f' : ''}" style="--i:${i}"></i>`).join('')}</div>
+        <div class="duo"><div data-go="failed">${icon('failed')}<b>${fail}</b><span>With failures · ${S.reduce((a, s) => a + s.failCount, 0)} entries</span></div>
+          <div data-go="insights|lv|advanced">${icon('insights')}<b>${L.advanced.length}</b><span>Advanced learners · ${L.slow.length} slow</span></div></div></section>
+      <div class="c-r"><section class="card inkc"><div class="msg" data-view="check"><span class="ic2">${R.issues.length ? '!' : '✓'}</span><div><b>${R.issues.length ? R.issues.length + ' data-check notes' : 'Data check is clean'}</b><small>${R.issues.length ? 'See what is missing or different' : 'No problems found in the marks'}</small></div><span class="go">→</span></div></section>
+        <section class="card promo"><div class="pl2"><b>Reports</b><span>✓ Official report</span><span>✓ Exam office</span><span>✓ Faculty report</span><span>✓ Research insights</span></div>
+          <div class="pr2"><h3>Ready to print and sign</h3><p>The official result analysis report, with signature blocks.</p><span style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn primary" data-view="report">Open report</button><button class="btn" data-view="exam">Exam office</button></span></div></section></div>
     </div>
+    <aside class="ov-side">
+      <section><div class="sem">${esc([R.meta.semester && 'Semester ' + R.meta.semester, R.meta.examYear].filter(Boolean).join(', ') || 'Grades')}</div>
+        <div class="days" role="group" aria-label="Students in each grade">${grades.map(g => `<button class="day ${g === most ? 'on' : ''}" data-go="${g === 'F' ? 'failed' : 'passed|grade|' + esc(g)}" title="${g === 'F' ? 'With failures' : 'Grade ' + g}: ${gc[g]} students">${esc(g)}<b>${gc[g]}</b></button>`).join('')}</div></section>
+      <section><div class="cardh"><h3>Subjects to watch</h3><span class="chip" data-view="subjects">All ${subs.length}</span></div>
+        <div class="vids">${ranked.slice(0, 6).map(x => `<div class="vid ${I.subjects[x.code].health}" data-go="subjects|sel|${esc(x.code)}"><div class="th">${thumb(x)}</div><div class="tt">${esc(subjName(x.code) || x.code)}</div><div class="mm">${esc(subjName(x.code) ? x.code : x.appeared + ' students')} · avg ${fmt(x.avgTotal, 0)}</div></div>`).join('')}</div></section>
+      <section><div class="cardh"><h3>Needs attention</h3><span class="chip" data-go="${more}">See all ${shown.length}</span></div>
+        <div class="tabs2">${[['fail', 'Failures'], ['border', 'Borderline'], ['risk', 'Early warning']].map(([k, l]) => `<button class="${o.att === k ? 'on' : ''}" data-seg="overview|att|${k}">${l}</button>`).join('')}</div>
+        <div class="nots">${shown.slice(0, 4).map((r, i) => `<button class="not" data-stu="${esc(r.s.usn)}">${avatar(r.s.name, i)}<div><b>${esc(nice(r.s.name))}</b><small>${esc(r.d)}</small></div><span class="vw">View</span></button>`).join('') || '<p class="muted">No students here.</p>'}</div></section>
+    </aside></div>
     <div class="split">
-      <div class="card"><div class="cardh"><h3>Batch performance</h3><span class="chip static">${esc(R.meta.examYear || '')}</span></div>
-        <div class="ringwrap">${rings([{ label: 'Pass percentage', v: passPct, color: '#2f7bff' }, { label: 'Average % of marks', v: I.pctStats.mean, color: '#4aa3ff' }, { label: 'Distinction & above', v: dist / n * 100, color: '#9fd0ff' }], 200)}
+      <div class="card"><div class="cardh"><h3>Batch performance</h3>${R.meta.examYear ? `<span class="chip static">${esc(R.meta.examYear)}</span>` : ''}</div>
+        <div class="ringwrap">${rings([{ label: 'Pass percentage', v: passPct, color: '#0f8a6c' }, { label: 'Average % of marks', v: I.pctStats.mean, color: '#f08a4b' }, { label: 'Distinction & above', v: dist / n * 100, color: '#8fd0c0' }], 200)}
           <div class="capside"><div class="bignum">${passPct.toFixed(1)}%</div><div class="biglab">Pass percentage</div>
-          ${dlist([{ color: '#2f7bff', v: passPct.toFixed(0) + '%', label: 'Passed every subject' }, { color: '#4aa3ff', v: fmt(I.pctStats.mean, 0) + '%', label: 'Average % of marks' }, { color: '#9fd0ff', v: (dist / n * 100).toFixed(0) + '%', label: 'Distinction & above (70%+)' }])}</div></div></div>
+          ${dlist([{ color: '#0f8a6c', v: passPct.toFixed(0) + '%', label: 'Passed every subject' }, { color: '#f08a4b', v: fmt(I.pctStats.mean, 0) + '%', label: 'Average % of marks' }, { color: '#8fd0c0', v: (dist / n * 100).toFixed(0) + '%', label: 'Distinction & above (70%+)' }])}</div></div></div>
       <div class="card"><div class="cardh"><h3>Grade distribution</h3><span class="chip" data-view="passed">View all</span></div>
         <div style="display:flex;gap:22px;align-items:stretch;flex-wrap:wrap">
           <div style="flex:1;min-width:260px">${caps(grades.map(g => ({ label: g, v: gc[g], cls: g === 'F' ? 'cbad' : undefined, tip: `${g}: ${gc[g]} students (${(gc[g] / n * 100).toFixed(1)}%)`, go: g === 'F' ? 'failed' : 'passed|grade|' + g })))}</div>
           <div class="capside"><div class="bignum">${n}</div><div class="biglab">Students graded</div>
-            ${dlist(grades.map((g, i) => ({ color: g === 'F' ? '#e0585a' : ['#2f7bff', '#4f9bd6', '#8cc4f2', '#cfdced', '#5e6b80'][Math.min(i, 4)], v: gc[g], label: g === 'F' ? 'With failures' : 'Grade ' + g })))}</div></div></div>
+            ${dlist(grades.map((g, i) => ({ color: g === 'F' ? '#e0585a' : ['#0f8a6c', '#45b899', '#9adcc8', '#f6b48c', '#8a9c96'][Math.min(i, 4)], v: gc[g], label: g === 'F' ? 'With failures' : 'Grade ' + g })))}</div></div></div>
     </div>
-    <div class="split">
-      <div class="card"><div class="cardh"><h3>Subjects vs topper</h3><span class="chip static">lowest average first</span></div>${pillRows(topRows)}</div>
-      <div class="card"><h3>Needs attention</h3>
-        <div class="lcards" style="margin:0;grid-template-columns:1fr">
-          <div class="lcard" data-go="failed"><div class="muted">Students with failures</div><div class="n">${fail}</div></div>
-          <div class="lcard" data-go="insights|tab|border"><div class="muted">Missed SEE pass by ≤ ${rules.borderline}</div><div class="n">${I.borderline.justFailed.length}</div></div>
-          <div class="lcard" data-go="insights|tab|risk"><div class="muted">Weak internals (early warning)</div><div class="n">${I.atRisk.length}</div></div>
-          ${R.issues.length ? `<div class="lcard" data-view="check"><div class="muted">Data-check notes for this result set</div><div class="n">${R.issues.length}</div></div>` : ''}</div></div>
-    </div>
+    <div class="card"><div class="cardh"><h3>Subjects vs topper</h3><span class="chip static">lowest average first</span></div>${pillRows(topRows)}</div>
     <div class="card"><div class="cardh"><h3>Subject health · all ${subs.length} subjects</h3>
       <div class="seg noprint">${['All', 'Low', 'Moderate', 'Strong'].map(k => `<button class="${(ui.overview && ui.overview.health || 'All') === k ? 'on' : ''}" data-seg="overview|health|${k}">${k === 'All' ? 'All' : k} <span class="muted">${k === 'All' ? subs.length : health[k]}</span></button>`).join('')}</div></div>
       <p class="muted" style="margin:-4px 0 12px;font-size:12.5px">Weakest first. <b>Strong</b>: pass ≥ 98% and average ≥ 70. <b>Low</b>: pass below 95%, average below 62, or 3+ warning flags. <b>Moderate</b>: the rest. Click a subject for its full analysis.</p>
@@ -775,7 +859,7 @@
       const lc = (k, label, color, desc) => `<div class="lcard ${f.lv === k ? 'on' : ''}" data-seg="insights|lv|${k}"><div class="muted">${label}</div><div class="n">${L[k].length}</div>
         <div class="muted" style="font-size:12px">${(L[k].length / n * 100).toFixed(1)}% · ${desc}</div><div class="bar"><div style="width:${L[k].length / n * 100}%;background:${color}"></div></div></div>`;
       h += `<div class="note">NAAC 2.2.1 asks how the institution identifies <b>slow and advanced learners</b>. Here a student is an <b>advanced learner</b> at ≥ ${rules.advPct}% of total marks with every subject passed, and a <b>slow learner</b> below ${rules.slowPct}% or with any failed subject. Change the thresholds in <a href="#" data-view="master">Subject names & rules</a>.</div>
-        <div class="lcards">${lc('advanced', 'Advanced learners', '#2f7bff', `≥ ${rules.advPct}% marks`)}${lc('average', 'Average learners', '#9fd0ff', `${rules.slowPct}–${rules.advPct}%`)}${lc('slow', 'Slow learners', '#e0585a', `< ${rules.slowPct}% or failed`)}</div>
+        <div class="lcards">${lc('advanced', 'Advanced learners', '#0f8a6c', `≥ ${rules.advPct}% marks`)}${lc('average', 'Average learners', '#8fd0c0', `${rules.slowPct}–${rules.advPct}%`)}${lc('slow', 'Slow learners', '#e0585a', `< ${rules.slowPct}% or failed`)}</div>
         <div class="card">${table('learners', [
           { key: 'sno', label: 'S.No', num: 1 }, { key: 'usn', label: 'USN' }, { key: 'name', label: 'Name' }, { key: 'group', label: 'Group' },
           { key: 'pct', label: '% marks', num: 1, dec: 2 }, { key: 'sgpa', label: 'SGPA', num: 1, dec: 2 }, { key: 'failCount', label: 'Failed', num: 1 },
@@ -1167,7 +1251,7 @@
       const f2 = U('exam'); f2.st = f2.st || '';
       const all = R.students.flatMap(s => s.marks.filter(m => ['AB', 'NSAR', 'NE', 'NODATA'].includes(m.status)).map(m => ({ st: s, m })));
       const cnt = k => all.filter(x => x.m.status === k).length;
-      h += `<div class="tiles">${['AB', 'NSAR', 'NE', 'NODATA'].map(k => `<div class="tile click" data-seg="exam|st|${f2.st === k ? '' : k}" ${f2.st === k ? 'style="border-color:rgba(61,139,255,.6)"' : ''}><div class="k">${esc(A.REASON[k])}</div><div class="v">${cnt(k)}</div><div class="d">${f2.st === k ? 'showing only these · click to show all' : 'click to filter'}</div></div>`).join('')}</div>
+      h += `<div class="tiles">${['AB', 'NSAR', 'NE', 'NODATA'].map(k => `<div class="tile click" data-seg="exam|st|${f2.st === k ? '' : k}" ${f2.st === k ? 'style="border-color:rgba(15,138,108,.6)"' : ''}><div class="k">${esc(A.REASON[k])}</div><div class="v">${cnt(k)}</div><div class="d">${f2.st === k ? 'showing only these · click to show all' : 'click to filter'}</div></div>`).join('')}</div>
       <div class="card">${table('special', [{ key: 'usn', label: 'USN', get: x => x.st.usn }, { key: 'name', label: 'Name', get: x => x.st.name }, { key: 'code', label: 'Subject', get: x => x.m.code },
         { key: 'sn', label: 'Subject name', get: x => subjName(x.m.code) }, { key: 'cia', label: 'CIA', num: 1, get: x => x.m.cia }, { key: 'see', label: 'SEE', num: 1, get: x => x.m.see },
         { key: 'why', label: 'Case', get: x => A.REASON[x.m.status] }], all.filter(x => !f2.st || x.m.status === f2.st), { noun: 'entries', sheet: 'Special cases', onRow: x => openStudent(x.st) })}</div>`;
@@ -1500,6 +1584,12 @@
   document.addEventListener('click', e => {
     if (e.target.closest('[data-print]')) { window.print(); return; }
     if (e.target.closest('[data-dlwb]')) { exportAll(); return; }
+    if (e.target.closest('[data-pin]')) {
+      const open = document.documentElement.dataset.nav !== 'open';
+      document.documentElement.dataset.nav = open ? 'open' : ''; localStorage.setItem('ra.nav', open ? 'open' : ''); renderNav(); return;
+    }
+    const stu = e.target.closest('[data-stu]');
+    if (stu) { const st = R && R.students.find(x => x.usn === stu.dataset.stu); if (st) openStudent(st); return; }
     const er = e.target.closest('[data-errrep]');
     if (er) { const ds = er.dataset.errrep === 'pending' ? pending : dataset; if (ds) { const cur = resultList.find(r => r.id === currentId);
       errorReport(ds, er.dataset.errrep === 'pending' ? (ds.files || []).map(f => f.name).join(', ') || 'Upload' : (cur ? cur.title : 'Result set')); } return; }
@@ -1571,8 +1661,9 @@
   $('#btnPrint').onclick = () => window.print();
   $('#btnUser').onclick = openAccount;
   function applyTheme(t) { document.documentElement.dataset.theme = t; $('#btnTheme').textContent = t === 'light' ? '☾ Dark' : '☀ Light'; $('#btnTheme').title = 'Switch to ' + (t === 'light' ? 'dark' : 'light') + ' theme'; }
-  applyTheme(localStorage.getItem('ra.theme') === 'light' ? 'light' : 'dark');
-  $('#btnTheme').onclick = () => { const t = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light'; localStorage.setItem('ra.theme', t); applyTheme(t); };
+  if (localStorage.getItem('ra.nav') === 'open') document.documentElement.dataset.nav = 'open';
+  applyTheme(localStorage.getItem('ra.look') === 'dark' ? 'dark' : 'light');
+  $('#btnTheme').onclick = () => { const t = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light'; localStorage.setItem('ra.look', t); applyTheme(t); };
   $('#resultPick').onchange = e => { if (e.target.value) openResult(+e.target.value).catch(showErr); };
 
   boot();

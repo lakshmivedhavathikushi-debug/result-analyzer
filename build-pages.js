@@ -45,7 +45,7 @@ for (const [name, code] of Object.entries(scripts)) {
   html = html.replace(tag, () => inline(code));
 }
 // The account menu (password, sign out) has no meaning without a server.
-html = html.replace('</head>', '<style>#btnUser{display:none!important}#webNotice,#webOld{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:8px 22px;font-size:13px;background:var(--accent-soft);border-bottom:1px solid var(--border)}#webOld{background:var(--warn-bg);color:var(--warn-ink)}#webNotice .btn:first-of-type,#webOld .btn:first-of-type{margin-left:auto}@media print{#webNotice,#webOld{display:none}}</style>\n</head>');
+html = html.replace('</head>', '<style>#btnUser{display:none!important}#webNotice,#webOld{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:9px 26px 9px 106px;font-size:13px;background:var(--accent-soft);border-bottom:1px solid var(--border)}#webOld{background:var(--warn-bg);color:var(--warn-ink)}#webNotice .btn:first-of-type,#webOld .btn:first-of-type{margin-left:auto}@media (max-width:820px){#webNotice,#webOld{padding:9px 14px}}@media print{#webNotice,#webOld{display:none}}</style>\n</head>');
 
 fs.writeFileSync(path.join(d, 'index.html'), html);
 console.log('Built index.html (' + Math.round(html.length / 1024) + ' KB). Commit and push it to update the website.');
