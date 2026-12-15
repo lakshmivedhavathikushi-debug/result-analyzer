@@ -264,7 +264,7 @@
   // digits roll up to their value, then the plain text is put back
   function rollDigits(root) {
     if (STILL.matches) return;
-    root.querySelectorAll('.tile .v,.bignum,.huge [data-roll],.lcard .n').forEach(el => {
+    root.querySelectorAll('.tile .v,.bignum,[data-roll],.lcard .n').forEach(el => {
       const txt = el.textContent; if (el.children.length || !/\d/.test(txt) || txt.length > 9) return;
       el.setAttribute('aria-label', txt);
       el.innerHTML = [...txt].map(ch => /\d/.test(ch) ? `<span class="rl"><span data-d="${ch}">${'0123456789'.split('').map(d => `<i>${d}</i>`).join('')}</span></span>` : esc(ch)).join('');
@@ -797,12 +797,13 @@
       border: I.borderline.justFailed.map(r => ({ s: r.st, d: `${r.m.code}: short by ${fmt(r.short)} in SEE` })),
       risk: I.atRisk.map(r => ({ s: r.st, d: `Weak internals in ${r.weak.length} subjects` })) };
     const more = { fail: 'failed', border: 'insights|tab|border', risk: 'insights|tab|risk' }[o.att], shown = list[o.att];
-    const words = `${pass.length} of ${n} students`.split(' ').concat('*cleared*', 'every', 'subject');
+    const M = R.meta || {};
+    const facts = [M.program && resultTitle(), M.semester && 'Semester ' + M.semester, M.examType, M.examYear, subs.length + ' subjects'].filter(Boolean);
     return `<div class="ov"><div class="ov-main">
-      <section class="card hero"><div class="ht"><h2 aria-label="${pass.length} of ${n} students cleared every subject">${words.map((w, i) => `<span style="--i:${i}">${w[0] === '*' ? `<em>${w.slice(1, -1)}</em>` : w}</span>`).join(' ')}</h2>
-        <p>${esc(resultTitle())} · ${subs.length} subjects. The Excel workbook has the master data, failed students, subject-wise, grade-wise, top 15, faculty-wise and more.</p></div>
-        <button class="btn hot" data-dlwb>⬇ Download workbook</button>
-        ${tops.length ? `<div class="avs"><div>${tops.slice(0, 4).map((s, i) => avatar(s.name, i)).join('')}</div><span class="hpill">Top SGPA ${fmt(tops[0].sgpa, 2)}</span></div>` : ''}</section>
+      <section class="card rhead"><div class="rh-top"><div class="rh-t"><div class="rh-inst">${esc(M.institution || 'Result analysis')}</div><h2>${esc(M.program || resultTitle())}</h2>
+          <p>${esc(facts.join('  ·  '))}</p></div>
+          <div class="rh-act noprint"><button class="btn" data-view="exam">Exam office</button><button class="btn primary" data-view="report">Official report</button></div></div>
+        <div class="rh-kpi">${[['Students appeared', n, 'students'], ['Passed all subjects', pass.length, 'passed'], ['With failures', fail, 'failed'], ['Pass percentage', passPct.toFixed(2) + '%', 'passed'], ['Average SGPA', fmt(sg.mean, 2), 'toppers'], ['Highest SGPA', tops.length ? fmt(tops[0].sgpa, 2) : '–', 'toppers']].map(([k, v, g]) => `<button data-view="${g}"><span>${k}</span><b data-roll>${v}</b></button>`).join('')}</div></section>
       <section class="card c-top"><div class="cardh"><h3>Top students</h3><span class="chip" data-view="toppers">All ranks</span></div>
         <div class="people">${tops.map((s, i) => `<button class="person" data-stu="${esc(s.usn)}" title="${esc(s.name)}">${avatar(s.name, i)}<b>${esc(nice(s.name))}</b><small>SGPA ${fmt(s.sgpa, 2)}</small></button>`).join('') || '<p class="muted">No ranked students.</p>'}</div></section>
       <section class="card c-cls"><div class="cardh"><h3>Average marks</h3><span class="chip" data-go="insights|tab|naac">Classes</span></div>

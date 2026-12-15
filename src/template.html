@@ -318,18 +318,15 @@ html[data-nav=open] main{padding-left:280px}html[data-nav=open] header.top{margi
 .ov{display:grid;grid-template-columns:minmax(0,1fr) 336px;gap:18px;align-items:start}
 .ov .card{margin:0}
 .ov-main{display:grid;gap:18px;grid-template-columns:repeat(12,minmax(0,1fr))}
-.hero{grid-column:1/-1;background:var(--ink-card);color:#fff;border:0!important;display:flex;align-items:center;gap:22px;flex-wrap:wrap;padding:24px 26px!important}
-.hero .ht{flex:1;min-width:260px}
-.hero h2{font-size:clamp(24px,2.3vw,34px);font-weight:450;margin:0 0 6px;color:#fff;line-height:1.12}
-.hero h2 em{font-family:var(--serif);color:#ffc09a;font-weight:400;letter-spacing:-.02em}
-.hero h2 span{display:inline-block}
-.hero p{margin:0;color:#b4d2c8;font-size:13px;line-height:1.5;max-width:60ch}
-.hero .btn{padding:10px 18px}
-.avs{display:flex;flex-direction:column;align-items:flex-end;gap:8px}.avs>div{display:flex}
 .av{width:46px;height:46px;border-radius:50%;display:grid;place-items:center;font-weight:600;font-size:14px;flex:none;color:#06231d;background:linear-gradient(140deg,#d3fff1,#7fd9bf)}
 .av.a1{background:linear-gradient(140deg,#ffe2cf,#ffac7c)}.av.a2{background:linear-gradient(140deg,#dcebf2,#a3c6d6)}.av.a3{background:linear-gradient(140deg,#e9f3d4,#b9d58c)}
-.avs .av{width:36px;height:36px;font-size:12px;margin-left:-9px;border:2px solid #0a2f27}
-.hpill{font-size:12px;padding:4px 11px;border-radius:99px;background:rgba(255,255,255,.1);color:#d5ece4}
+.rhead{grid-column:1/-1;padding:0!important;overflow:hidden;border-top:4px solid var(--accent-2)!important}
+.rh-top{display:flex;align-items:flex-start;justify-content:space-between;gap:18px;flex-wrap:wrap;padding:20px 24px 18px}.rh-t{flex:1;min-width:240px}
+.rh-inst{font-size:12.5px;font-weight:600;color:var(--accent);margin-bottom:4px}.rhead h2{font-size:23px;font-weight:600;letter-spacing:-.015em;margin:0 0 5px}.rhead p{margin:0;font-size:13px;color:var(--text-2);line-height:1.5}
+.rh-act{display:flex;gap:8px;flex-wrap:wrap}
+.rh-kpi{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));border-top:1px solid var(--border);background:var(--surface-2)}
+.rh-kpi button{border:0;border-left:1px solid var(--border);background:none;text-align:left;padding:13px 10px 14px 18px;cursor:pointer;min-width:0}.rh-kpi button:first-child{border-left:0;padding-left:24px}.rh-kpi button:hover{background:var(--surface-3)}.rh-kpi button:focus-visible{outline-offset:-3px}
+.rh-kpi span{font-size:12px;color:var(--text-2)}.rh-kpi button>span{display:block;margin-bottom:4px}.rh-kpi b{font-size:22px;font-weight:600;letter-spacing:-.02em;font-variant-numeric:tabular-nums}.rh-kpi b span{font-size:inherit;color:inherit}
 .c-top{grid-column:span 5}.c-cls{grid-column:span 4}.c-imp{grid-column:span 3}.c-stat{grid-column:span 7}.c-r{grid-column:span 5;display:grid;gap:18px;grid-template-rows:auto 1fr}
 .people{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px 6px}
 .person{border:0;background:none;padding:4px;border-radius:16px;cursor:pointer;display:flex;flex-direction:column;align-items:center;gap:7px;text-align:center;min-width:0}
@@ -380,14 +377,12 @@ html:not([data-theme=light]) .imp div:not(.mid) i{background:linear-gradient(180
 
 /* movement: plays when a page opens, never while filtering */
 @keyframes rise{from{opacity:0;transform:translateY(16px)}to{opacity:1;transform:none}}
-@keyframes wrise{from{opacity:0;transform:translateY(.6em) rotate(4deg)}to{opacity:1;transform:none}}
 @keyframes growx{from{transform:scaleX(0)}}@keyframes growy{from{transform:scaleY(0)}}
 main.enter>*,main.enter .ov-main>*,main.enter .ov-side>*{animation:rise .55s cubic-bezier(.2,.8,.2,1) backwards}
 main.enter>.ov{animation:none}
 main.enter>*:nth-child(2),main.enter .ov-main>*:nth-child(2),main.enter .ov-side>*:nth-child(2){animation-delay:.07s}
 main.enter>*:nth-child(3),main.enter .ov-main>*:nth-child(3),main.enter .ov-side>*:nth-child(3){animation-delay:.14s}
 main.enter>*:nth-child(n+4),main.enter .ov-main>*:nth-child(4){animation-delay:.21s}main.enter .ov-main>*:nth-child(n+5){animation-delay:.28s}
-main.enter .hero h2 span{animation:wrise .5s cubic-bezier(.2,.8,.2,1) backwards;animation-delay:calc(.15s + var(--i)*.06s)}
 main.enter :is(.hbar .fill,.split4 i,.ptrack){transform-origin:left;animation:growx .8s .3s cubic-bezier(.2,.8,.2,1) backwards}
 main.enter :is(.cap .body,.vbar .fill,.imp i){transform-origin:bottom;animation:growy .8s .3s cubic-bezier(.2,.8,.2,1) backwards}
 main.enter .ticks i.f{animation:rise .3s backwards;animation-delay:calc(.3s + var(--i)*.014s)}
@@ -404,13 +399,13 @@ main.enter .ticks i.f{animation:rise .3s backwards;animation-delay:calc(.3s + va
   nav.side,nav.side:hover,nav.side:has(:focus-visible),html[data-nav=open] nav.side{left:10px;right:10px;top:auto;bottom:10px;width:auto;height:66px;flex-direction:row;overflow:auto hidden;padding:7px;align-items:center}
   nav.side .logo,nav.side .navh,nav.side .pin,nav.side .mk,nav.side .cnt{display:none!important}
   nav.side a{flex-direction:column;justify-content:center;gap:3px;height:52px;padding:0 11px;border-radius:22px;font-size:10.5px}nav.side .lb{opacity:1}nav.side a.on{background:#7fe3c5}
-  .g2{grid-template-columns:1fr}.c-cls,.c-imp{grid-column:1/-1}.promo{grid-template-columns:1fr}.avs{align-items:flex-start}.avs .av:first-child{margin-left:0}.hero{gap:14px}
+  .g2{grid-template-columns:1fr}.c-cls,.c-imp{grid-column:1/-1}.promo{grid-template-columns:1fr}.rh-kpi{grid-template-columns:1fr 1fr}.rh-kpi button:nth-child(odd){border-left:0;padding-left:24px}.rh-kpi button:nth-child(n+3){border-top:1px solid var(--border)}
 }
 @media print{
   html,html[data-theme=light]{--bg:#fff;--surface:#fff;--surface-solid:#fff;--surface-2:#f3f6f5;--text:#111;--text-2:#444;--text-3:#555;--border:#ddd;--border-strong:#ccc;--ink-card:#fff;--head:#eee}
   html body,html[data-theme=light] body{background:#fff}
   nav.side,header.top,#splash{display:none!important}main,html[data-nav=open] main{padding:0;max-width:none}
-  .hero,.hero h2,.hero p,.dlcard{color:#111!important}.hero h2 em{color:#111}.hero{border:1px solid #ddd!important}.hero .btn,.avs,.inkc,.promo{display:none}
+  .dlcard{color:#111!important}.inkc,.promo{display:none}
   .ov{display:block}.ov-main{margin-bottom:14px}.card,.vid,.not{box-shadow:none}
   *{-webkit-print-color-adjust:exact;print-color-adjust:exact}
 }
