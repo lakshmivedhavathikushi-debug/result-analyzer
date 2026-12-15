@@ -298,6 +298,8 @@
       `<a href="#" class="${view === v[0] ? 'on' : ''}" ${view === v[0] ? 'aria-current="page"' : ''} data-view="${v[0]}">${icon(v[0])}<span class="lb">${esc(v[1])}</span>${c[v[0]] != null ? `<span class="cnt">${c[v[0]]}</span>` : ''}</a>`).join('')
       + `<button type="button" class="pin" data-pin>${icon('pin')}<span class="lb">${document.documentElement.dataset.nav === 'open' ? 'Collapse menu' : 'Keep menu open'}</span></button>`;
     nav.scrollTop = scroll;
+    const cur = nav.querySelector('a.on');
+    if (cur && nav.scrollWidth > nav.clientWidth + 4) nav.scrollLeft = cur.offsetLeft - (nav.clientWidth - cur.offsetWidth) / 2;   // phone: keep the current page in view
     const on = nav.querySelector('a.on'), mk = nav.querySelector('.mk');
     if (on) {
       mk.style.top = on.offsetTop + 'px'; mk.style.height = on.offsetHeight + 'px';

@@ -393,7 +393,17 @@ main.enter .ticks i.f{animation:rise .3s backwards;animation-delay:calc(.3s + va
 @keyframes hole{to{--r:150vmax}}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}#splash{display:none}}
 
-@media (max-width:820px){
+.grid>*,.split>*{min-width:0}
+@media screen and (max-width:820px){
+  .grid,.split,.g2,.g3{grid-template-columns:minmax(0,1fr)}
+  .seg{max-width:100%;overflow-x:auto;scrollbar-width:none}.seg button{flex:none;padding:8px 13px}
+  .cardh{flex-wrap:wrap}#main .cardh>span,#main .check span{flex-wrap:wrap;max-width:100%}#main .btn{white-space:normal}
+  #main input,#main select,#auth input,.modal input,.modal select,header.top .pick{font-size:16px}
+  .savebar label,.savebar input.inl{width:100%;min-width:0}.drop{padding:30px 16px}
+  .filters label{flex:1 1 140px}.filters select,.filters input[type=search]{width:100%;max-width:none;min-width:0}
+  .modal{padding:14px 8px}.modal .box{padding:18px 14px;border-radius:20px}
+  .paper{padding:22px 14px}.paper table.rt{display:block;overflow-x:auto}.paper .sigs{grid-template-columns:1fr 1fr;gap:44px 18px}
+  .chip{padding:7px 12px}
   main{padding:14px 14px 110px}header.top{margin:10px 10px 0;flex-wrap:wrap;border-radius:24px;position:static}html[data-nav=open] main{padding-left:14px}html[data-nav=open] header.top{margin-left:10px}
   header.top .pick{flex:1 1 100%;max-width:none}
   nav.side,nav.side:hover,nav.side:has(:focus-visible),html[data-nav=open] nav.side{left:10px;right:10px;top:auto;bottom:10px;width:auto;height:66px;flex-direction:row;overflow:auto hidden;padding:7px;align-items:center}
