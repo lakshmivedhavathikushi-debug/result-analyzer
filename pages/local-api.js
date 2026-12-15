@@ -1,53 +1,74 @@
 /* Stand-in for server/server.js when the app runs as a plain web page (GitHub Pages).
- * It answers the app's fetch('/api/...') calls inside the browser and keeps the data
- * in this browser's IndexedDB (or in memory if the browser blocks storage).
- * There are no accounts here: everyone using the page is "Exam cell" in their own browser. */
+ * It answers the app's fetch('/api/...') calls inside the browser.
+ * Nothing is saved: uploads, marks, names and settings live in this tab's memory only and are gone when the tab
+ * is closed or reloaded. There are no accounts here (a web page without a server cannot check passwords). */
 (function () {
   'use strict';
-  const USER = { id: 1, username: 'local', name: 'This browser', role: 'exam', active: true, mustChange: false, createdAt: null, lastLogin: null };
+  const USER = { id: 1, username: 'local', name: 'This tab', role: 'exam', active: true, mustChange: false, createdAt: null, lastLogin: null };
 
-  // ---------- storage ----------
+  // ---------- storage: this tab's memory ----------
   const memory = new Map();
-  let dbPromise = null;
-  function openDb() {
-    if (!dbPromise) dbPromise = new Promise(resolve => {
-      try {
-        const req = indexedDB.open('result-analyzer', 1);
-        req.onupgradeneeded = () => req.result.createObjectStore('kv');
-        req.onsuccess = () => resolve(req.result);
-        req.onerror = () => resolve(null);
-      } catch (e) { resolve(null); }
-    });
-    return dbPromise;
-  }
-  async function get(key, fallback) {
-    const db = await openDb();
-    if (!db) return memory.has(key) ? memory.get(key) : fallback;
+  const get = async (key, fallback) => (memory.has(key) ? memory.get(key) : fallback);
+  const set = async (key, value) => { memory.set(key, value); };
+  const del = async key => { memory.delete(key); };
+
+  // ---------- results left behind by earlier versions of this page, which did save in the browser ----------
+  const OLD_DB = 'result-analyzer', OLD_LS = 'ra.dataset.v1';   // OLD_LS: the first single-file version
+  function readOld() {
     return new Promise(resolve => {
-      const r = db.transaction('kv').objectStore('kv').get(key);
-      r.onsuccess = () => resolve(r.result === undefined ? fallback : r.result);
-      r.onerror = () => resolve(fallback);
+      let req; try { req = indexedDB.open(OLD_DB); } catch (e) { return resolve(null); }
+      req.onupgradeneeded = () => req.transaction.abort();   // there was none: do not create one
+      req.onerror = e => { e.preventDefault(); resolve(null); };
+      req.onsuccess = () => {
+        const db = req.result, out = new Map();
+        if (!db.objectStoreNames.contains('kv')) { db.close(); return resolve(null); }
+        const tx = db.transaction('kv');
+        tx.objectStore('kv').openCursor().onsuccess = e => { const c = e.target.result; if (c) { out.set(c.key, c.value); c.continue(); } };
+        tx.oncomplete = () => { db.close(); resolve(out); };
+        tx.onerror = () => { db.close(); resolve(null); };
+      };
     });
   }
-  async function set(key, value) {
-    const db = await openDb();
-    if (!db) { memory.set(key, value); return; }
-    return new Promise((resolve, reject) => {
-      const tx = db.transaction('kv', 'readwrite');
-      tx.objectStore('kv').put(value, key);
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(new HttpError(500, 'Could not save in this browser: ' + ((tx.error && tx.error.message) || 'storage is full or blocked.')));
-    });
+  const deleteOld = () => new Promise((resolve, reject) => {
+    const q = indexedDB.deleteDatabase(OLD_DB);
+    q.onsuccess = () => resolve();
+    q.onerror = () => reject(new Error('The browser could not delete it.'));
+    q.onblocked = () => reject(new Error('Close other tabs of this site, then try again.'));
+  });
+
+  // ---------- notice, leave warning ----------
+  let leaving = false;
+  const loaded = () => (memory.get('results') || []).length > 0;
+  window.addEventListener('beforeunload', e => { if (loaded() && !leaving) { e.preventDefault(); e.returnValue = ''; } });
+  window.addEventListener('pageshow', e => { if (e.persisted) location.reload(); });   // "Back" must not bring the marks back
+  async function notice() {
+    const bar = document.createElement('div');
+    bar.id = 'webNotice'; bar.className = 'noprint';
+    bar.innerHTML = '<span><b>Nothing is saved on this website.</b> Uploads stay in this tab only and are cleared when you close or reload it. Download your Excel first.</span><button class="btn small" id="webClear">Clear now</button>';
+    document.body.prepend(bar);
+    document.getElementById('webClear').onclick = () => {
+      if (loaded() && !confirm('Clear all uploaded results from this tab? Anything you have not downloaded is lost.')) return;
+      leaving = true; location.reload();
+    };
+    const old = await readOld(), list = (old && old.get('results')) || [];
+    let first = false; try { first = !!localStorage.getItem(OLD_LS); } catch (e) { /* storage blocked */ }
+    const n = list.length + (first ? 1 : 0);
+    if (!n) return;
+    const o = document.createElement('div');
+    o.id = 'webOld'; o.className = 'noprint';
+    o.innerHTML = `<span><b>${n} result set(s) from before are still saved in this browser.</b> Anyone using this browser can open them.</span>${list.length ? '<button class="btn small" id="oldOpen">Open in this tab</button>' : ''}<button class="btn small" id="oldDelete">Delete permanently</button>`;
+    bar.after(o);
+    if (list.length) document.getElementById('oldOpen').onclick = async () => {
+      if (loaded() && !confirm('This replaces the results open in this tab. Continue?')) return;
+      memory.clear(); old.forEach((v, k) => memory.set(k, v));
+      if (window.RAReload) await window.RAReload();
+    };
+    document.getElementById('oldDelete').onclick = async () => {
+      if (!confirm(`Permanently delete ${n} saved result set(s) from this browser? This cannot be undone.`)) return;
+      try { await deleteOld(); if (first) localStorage.removeItem(OLD_LS); o.remove(); } catch (e) { alert(e.message); }
+    };
   }
-  async function del(key) {
-    const db = await openDb();
-    if (!db) { memory.delete(key); return; }
-    return new Promise(resolve => {
-      const tx = db.transaction('kv', 'readwrite');
-      tx.objectStore('kv').delete(key);
-      tx.oncomplete = tx.onerror = () => resolve();
-    });
-  }
+  notice();
 
   // ---------- helpers (same rules as the server) ----------
   class HttpError extends Error { constructor(status, msg) { super(msg); this.status = status; } }

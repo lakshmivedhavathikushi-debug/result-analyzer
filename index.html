@@ -285,7 +285,7 @@ label.ack{display:flex;gap:9px;align-items:flex-start;margin-top:14px;padding:11
 label.ack input{margin-top:3px}
 .grid.g3 .scard{margin-bottom:0}
 </style>
-<style>#btnUser{display:none!important}</style>
+<style>#btnUser{display:none!important}#webNotice,#webOld{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:8px 22px;font-size:13px;background:var(--accent-soft);border-bottom:1px solid var(--border)}#webOld{background:var(--warn-bg);color:var(--warn-ink)}#webNotice .btn:first-of-type,#webOld .btn:first-of-type{margin-left:auto}@media print{#webNotice,#webOld{display:none}}</style>
 </head>
 <body class="locked">
 <div id="auth"><div class="authbox"><div class="brand">Result Analyzer</div><p class="sub">Loading…</p></div></div>
@@ -1757,55 +1757,76 @@ ${sheets.map((s, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Co
 </script>
 <script>
 /* Stand-in for server/server.js when the app runs as a plain web page (GitHub Pages).
- * It answers the app's fetch('/api/...') calls inside the browser and keeps the data
- * in this browser's IndexedDB (or in memory if the browser blocks storage).
- * There are no accounts here: everyone using the page is "Exam cell" in their own browser. */
+ * It answers the app's fetch('/api/...') calls inside the browser.
+ * Nothing is saved: uploads, marks, names and settings live in this tab's memory only and are gone when the tab
+ * is closed or reloaded. There are no accounts here (a web page without a server cannot check passwords). */
 (function () {
   'use strict';
-  const USER = { id: 1, username: 'local', name: 'This browser', role: 'exam', active: true, mustChange: false, createdAt: null, lastLogin: null };
+  const USER = { id: 1, username: 'local', name: 'This tab', role: 'exam', active: true, mustChange: false, createdAt: null, lastLogin: null };
 
-  // ---------- storage ----------
+  // ---------- storage: this tab's memory ----------
   const memory = new Map();
-  let dbPromise = null;
-  function openDb() {
-    if (!dbPromise) dbPromise = new Promise(resolve => {
-      try {
-        const req = indexedDB.open('result-analyzer', 1);
-        req.onupgradeneeded = () => req.result.createObjectStore('kv');
-        req.onsuccess = () => resolve(req.result);
-        req.onerror = () => resolve(null);
-      } catch (e) { resolve(null); }
-    });
-    return dbPromise;
-  }
-  async function get(key, fallback) {
-    const db = await openDb();
-    if (!db) return memory.has(key) ? memory.get(key) : fallback;
+  const get = async (key, fallback) => (memory.has(key) ? memory.get(key) : fallback);
+  const set = async (key, value) => { memory.set(key, value); };
+  const del = async key => { memory.delete(key); };
+
+  // ---------- results left behind by earlier versions of this page, which did save in the browser ----------
+  const OLD_DB = 'result-analyzer', OLD_LS = 'ra.dataset.v1';   // OLD_LS: the first single-file version
+  function readOld() {
     return new Promise(resolve => {
-      const r = db.transaction('kv').objectStore('kv').get(key);
-      r.onsuccess = () => resolve(r.result === undefined ? fallback : r.result);
-      r.onerror = () => resolve(fallback);
+      let req; try { req = indexedDB.open(OLD_DB); } catch (e) { return resolve(null); }
+      req.onupgradeneeded = () => req.transaction.abort();   // there was none: do not create one
+      req.onerror = e => { e.preventDefault(); resolve(null); };
+      req.onsuccess = () => {
+        const db = req.result, out = new Map();
+        if (!db.objectStoreNames.contains('kv')) { db.close(); return resolve(null); }
+        const tx = db.transaction('kv');
+        tx.objectStore('kv').openCursor().onsuccess = e => { const c = e.target.result; if (c) { out.set(c.key, c.value); c.continue(); } };
+        tx.oncomplete = () => { db.close(); resolve(out); };
+        tx.onerror = () => { db.close(); resolve(null); };
+      };
     });
   }
-  async function set(key, value) {
-    const db = await openDb();
-    if (!db) { memory.set(key, value); return; }
-    return new Promise((resolve, reject) => {
-      const tx = db.transaction('kv', 'readwrite');
-      tx.objectStore('kv').put(value, key);
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(new HttpError(500, 'Could not save in this browser: ' + ((tx.error && tx.error.message) || 'storage is full or blocked.')));
-    });
+  const deleteOld = () => new Promise((resolve, reject) => {
+    const q = indexedDB.deleteDatabase(OLD_DB);
+    q.onsuccess = () => resolve();
+    q.onerror = () => reject(new Error('The browser could not delete it.'));
+    q.onblocked = () => reject(new Error('Close other tabs of this site, then try again.'));
+  });
+
+  // ---------- notice, leave warning ----------
+  let leaving = false;
+  const loaded = () => (memory.get('results') || []).length > 0;
+  window.addEventListener('beforeunload', e => { if (loaded() && !leaving) { e.preventDefault(); e.returnValue = ''; } });
+  window.addEventListener('pageshow', e => { if (e.persisted) location.reload(); });   // "Back" must not bring the marks back
+  async function notice() {
+    const bar = document.createElement('div');
+    bar.id = 'webNotice'; bar.className = 'noprint';
+    bar.innerHTML = '<span><b>Nothing is saved on this website.</b> Uploads stay in this tab only and are cleared when you close or reload it. Download your Excel first.</span><button class="btn small" id="webClear">Clear now</button>';
+    document.body.prepend(bar);
+    document.getElementById('webClear').onclick = () => {
+      if (loaded() && !confirm('Clear all uploaded results from this tab? Anything you have not downloaded is lost.')) return;
+      leaving = true; location.reload();
+    };
+    const old = await readOld(), list = (old && old.get('results')) || [];
+    let first = false; try { first = !!localStorage.getItem(OLD_LS); } catch (e) { /* storage blocked */ }
+    const n = list.length + (first ? 1 : 0);
+    if (!n) return;
+    const o = document.createElement('div');
+    o.id = 'webOld'; o.className = 'noprint';
+    o.innerHTML = `<span><b>${n} result set(s) from before are still saved in this browser.</b> Anyone using this browser can open them.</span>${list.length ? '<button class="btn small" id="oldOpen">Open in this tab</button>' : ''}<button class="btn small" id="oldDelete">Delete permanently</button>`;
+    bar.after(o);
+    if (list.length) document.getElementById('oldOpen').onclick = async () => {
+      if (loaded() && !confirm('This replaces the results open in this tab. Continue?')) return;
+      memory.clear(); old.forEach((v, k) => memory.set(k, v));
+      if (window.RAReload) await window.RAReload();
+    };
+    document.getElementById('oldDelete').onclick = async () => {
+      if (!confirm(`Permanently delete ${n} saved result set(s) from this browser? This cannot be undone.`)) return;
+      try { await deleteOld(); if (first) localStorage.removeItem(OLD_LS); o.remove(); } catch (e) { alert(e.message); }
+    };
   }
-  async function del(key) {
-    const db = await openDb();
-    if (!db) { memory.delete(key); return; }
-    return new Promise(resolve => {
-      const tx = db.transaction('kv', 'readwrite');
-      tx.objectStore('kv').delete(key);
-      tx.oncomplete = tx.onerror = () => resolve();
-    });
-  }
+  notice();
 
   // ---------- helpers (same rules as the server) ----------
   class HttpError extends Error { constructor(status, msg) { super(msg); this.status = status; } }
@@ -2200,7 +2221,7 @@ ${sheets.map((s, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Co
     const pick = $('#resultPick');
     pick.innerHTML = resultList.length
       ? resultList.map(r => `<option value="${r.id}" ${r.id === currentId ? 'selected' : ''}>${esc(r.title)}${r.batch ? ' · ' + esc(r.batch) : ''} (${r.students})</option>`).join('')
-      : '<option value="">No results saved yet</option>';
+      : '<option value="">No results open</option>';
     pick.disabled = !resultList.length;
     $('#btnUpload').hidden = !canEdit();
     $('#btnUser').textContent = me ? `${me.name} · ${ROLE_LABEL[me.role]}` : '';
@@ -2433,7 +2454,7 @@ ${sheets.map((s, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Co
   }
 
   V.upload = function () {
-    let h = `<h2>Upload results</h2><p class="sub">PDF result sheets or Excel/CSV files. Several files at once are merged (for example one file per section). Files are read in this browser; you check the extraction report, then save it in this browser.</p>
+    let h = `<h2>Upload results</h2><p class="sub">PDF result sheets or Excel/CSV files. Several files at once are merged (for example one file per section). Files are read in this browser; you check the extraction report, then open the analysis. Nothing is saved or sent anywhere.</p>
     <div class="drop" id="drop"><div class="big">Drop PDF / Excel files here, or click to choose</div>
     <div class="muted">Supported: result-sheet PDF (like the provisional result sheet), Excel in result-sheet layout, one row per student (columns per subject), or one row per student per subject</div>
     <div class="progress" id="prog"><div></div></div><div id="progText" class="muted" style="margin-top:8px"></div></div>`;
@@ -2458,7 +2479,7 @@ ${sheets.map((s, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Co
         ${serious ? `<label class="ack"><input type="checkbox" id="ack"> I have checked the ${serious} problem${pending.totalPolicy === 'calc' ? ' / corrected' : ''} entries above against the original result sheet (the error report shows each one).</label>` : ''}
         <div class="savebar"><label>Title <input id="saveTitle" class="inl" value="${esc(title)}"></label>
         <label>Batch <input id="saveBatch" class="inl n wide" value="${esc(bm ? bm[1] + '-' + bm[2] : '')}" placeholder="e.g. 2024-26"></label>
-        <button class="btn primary" id="btnSave" ${serious || needChoice ? 'disabled title="Choose an option and tick the check box above first"' : ''}>Save in this browser</button><button class="btn" id="btnDiscard">Discard</button></div>
+        <button class="btn primary" id="btnSave" ${serious || needChoice ? 'disabled title="Choose an option and tick the check box above first"' : ''}>Open analysis (not saved)</button><button class="btn" id="btnDiscard">Discard</button></div>
         ${dup ? `<p class="warnline">A result set called “${esc(title)}” already exists. Saving adds a second copy – delete the old one in Result sets if this replaces it.</p>` : ''}</div>`;
     }
     return h;
@@ -2471,12 +2492,12 @@ ${sheets.map((s, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Co
     d.ondrop = e => { e.preventDefault(); d.classList.remove('over'); handleFiles([...e.dataTransfer.files]); };
     const s = $('#btnSave');
     if (s) s.onclick = async () => {
-      s.disabled = true; s.textContent = 'Saving…';
+      s.disabled = true; s.textContent = 'Opening…';
       try {
         const r = await api('POST', '/api/results', { title: $('#saveTitle').value, batch: $('#saveBatch').value, dataset: pending });
         pending = null; resultList = await api('GET', '/api/results');
-        await openResult(r.id); toast('Saved. Everyone can now see these results.');
-      } catch (e) { showErr(e); s.disabled = false; s.textContent = 'Save in this browser'; }
+        await openResult(r.id); toast('Opened in this tab only. Nothing is saved: download your Excel before closing.');
+      } catch (e) { showErr(e); s.disabled = false; s.textContent = 'Open analysis (not saved)'; }
     };
     const x = $('#btnDiscard'); if (x) x.onclick = () => { pending = null; render(); };
     const needChoice = !!document.querySelector('[data-policy]') && pending && !pending.totalPolicy;
@@ -2545,7 +2566,7 @@ ${sheets.map((s, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Co
           const batch = prompt('Batch (optional):', r.batch || ''); if (batch == null) return;
           await api('PATCH', '/api/results/' + id, { title, batch }); toast('Renamed');
         } else {
-          if (!confirm(`Delete “${r.title}” (${r.students} students) from this browser? This cannot be undone.`)) return;
+          if (!confirm(`Delete “${r.title}” (${r.students} students) from this tab? This cannot be undone.`)) return;
           await api('DELETE', '/api/results/' + id); toast('Deleted');
           if (id === currentId) { currentId = null; dataset = null; reanalyze(); }
         }
@@ -3006,7 +3027,7 @@ ${sheets.map((s, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Co
       <label>Level 3 from <input type="number" ${dis} class="inl n" data-rule="attL3" value="${rules.attL3}"></label>
       <label>CIA weight % <input type="number" ${dis} class="inl n" data-rule="attCiaW" value="${rules.attCiaW}"></label>
       <label>Target level <input type="number" step="0.1" ${dis} class="inl n" data-rule="attGoal" value="${rules.attGoal}"></label></div></div>
-    <div class="card"><h3>Subjects</h3><p class="sub">Names are shared with every user of the system.${canEdit() ? '' : ' Only Admin and Exam cell users can change them.'} Codes from the 2026-28 handbook are pre-filled; this result sheet uses the older 23MBA codes, so type their names once (or import an Excel/CSV with columns <b>Code</b>, <b>Name</b> and, optionally, <b>Faculty</b>).</p>
+    <div class="card"><h3>Subjects</h3><p class="sub">Names and rules are kept in this tab only.${canEdit() ? '' : ' Only Admin and Exam cell users can change them.'} Codes from the 2026-28 handbook are pre-filled; this result sheet uses the older 23MBA codes, so type their names once (or import an Excel/CSV with columns <b>Code</b>, <b>Name</b> and, optionally, <b>Faculty</b>).</p>
       <div class="filters">${canEdit() ? '<button class="btn small" id="btnImpMaster">Import names from Excel/CSV</button>' : ''}<button class="btn small" id="btnExpMaster">Export subject list</button>
       <label><input type="checkbox" id="onlyData" ${ui.masterOnly !== false ? 'checked' : ''}> Only subjects in the loaded results</label>
       <input type="file" id="fileMaster" accept=".xlsx,.xls,.csv" hidden></div>
@@ -3516,6 +3537,7 @@ ${sheets.map((s, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Co
   $('#btnTheme').onclick = () => { const t = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light'; localStorage.setItem('ra.theme', t); applyTheme(t); };
   $('#resultPick').onchange = e => { if (e.target.value) openResult(+e.target.value).catch(showErr); };
 
+  window.RAReload = enterApp;
   boot();
   window.RAApp = { handleFiles, get R() { return R; } };
 })();
