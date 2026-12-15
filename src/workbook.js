@@ -29,17 +29,24 @@
   const avg = a => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : null);
   const colL = i => { let s = ''; i++; while (i) { const m = (i - 1) % 26; s = String.fromCharCode(65 + m) + s; i = Math.floor((i - 1) / 26); } return s; };
 
-  // faculty text may name a teacher per section: "A: Dr X; B: Dr Y" (otherwise one name for all sections)
-  function facultyFor(raw, sec) {
-    if (!raw) return '';
-    const map = {}, plain = [];
-    for (const p of String(raw).split(/[;\n|]+/).map(x => x.trim()).filter(Boolean)) {
-      const m = p.match(/^(?:sec(?:tion)?\s*)?([A-Z])\s*[:–-]\s*(.+)$/i);
-      if (m) map[m[1].toUpperCase()] = m[2].trim(); else plain.push(p);
+  /* Faculty are stored as text: one name for everybody ("Dr X") or a name per section ("A: Dr X; B: Dr Y", also "A, B: Dr X").
+   * parseFaculty -> { all: 'Dr X', by: { A: 'Dr X' } }; facultyText turns it back into text. */
+  function parseFaculty(raw) {
+    const by = {}, plain = [];
+    for (const p of String(raw || '').split(/[;\n|]+/).map(x => x.trim()).filter(Boolean)) {
+      const m = p.match(/^(?:sec(?:tion)?s?\.?\s*)?([A-Z](?:\s*[,&+/]\s*[A-Z])*)\s*[:–-]\s*(.+)$/i);
+      if (m) for (const k of m[1].toUpperCase().match(/[A-Z]/g)) by[k] = by[k] && by[k] !== m[2].trim() ? by[k] + ' & ' + m[2].trim() : m[2].trim(); else plain.push(p);
     }
-    if (sec && map[sec]) return map[sec];
-    if (plain.length) return plain.join('; ');
-    return sec ? '' : Object.entries(map).map(([k, v]) => `${k}: ${v}`).join('; ');
+    return { all: plain.join(' & '), by };
+  }
+  const facultyText = f => [f.all, ...Object.keys(f.by).sort().filter(k => f.by[k]).map(k => `${k}: ${f.by[k]}`)].filter(Boolean).join('; ');
+  function facultyFor(raw, sec) {
+    const f = parseFaculty(raw);
+    if (sec && f.by[sec]) return f.by[sec];
+    if (f.all) return f.all;
+    if (sec) return '';
+    const names = [...new Set(Object.values(f.by))];
+    return names.length === 1 ? names[0] : facultyText(f);
   }
 
   /* Which students sit together for a subject:
@@ -56,6 +63,13 @@
     if (mode === 'batch') { const b = st.batches && st.batches[area], a = AREA_SHORT[area] || area;
       return b ? { key: 'b' + b, label: b === 'All' ? `${a} (one batch)` : `${a} ${b}`, letter: b === 'All' ? '' : b } : { key: 'zz', label: 'Not in a batch list', letter: '' }; }
     return st.section ? { key: 's' + st.section, label: 'Section ' + st.section, letter: st.section } : { key: 'zz', label: '', letter: '' };
+  }
+
+  // one subject split into its sections / batches: [{ key, label, letter, list }]
+  function splitSubject(R, code, setting) {
+    const S = R.subjects[code], mode = groupMode(R, code, setting), by = new Map();
+    for (const x of S.entries) { const g = groupOf(x.st, S.area, mode); if (!by.has(g.key)) by.set(g.key, Object.assign({ list: [] }, g)); by.get(g.key).list.push(x); }
+    return [...by.values()].sort((a, b) => a.key.localeCompare(b.key));
   }
 
   function sheets(ctx) {
@@ -289,15 +303,13 @@
     // ---------- 6. Faculty Wise ----------
     {
       const sh = sheet('Faculty Wise', 'Faculty-wise result – each subject by section or specialisation batch', [5, 11, 36, 30, 18, 9, 7, 6, 6, 8, 8, 9, 9],
-        { warn: true, info: `Core subjects use the class section, electives the specialisation batch (change per subject in Subjects setup). Faculty per section / batch: “A: Dr X; B: Dr Y”. NSSR = CIA below ${rules.ciaMinPct}%` });
+        { warn: true, info: `Core subjects use the class section, electives the specialisation batch. Faculty come from Subject names & rules, Faculty by section. NSSR = CIA below ${rules.ciaMinPct}%` });
       const hr = sh.head(['Sl.No', 'Subject Code', 'Subject Name', 'Faculty Name', 'Section / Batch', 'Students', 'NSSR', 'AB', 'MP', 'Failed', 'Passed', 'Pass %', 'Avg Total']);
       sh.heights[hr] = 30;
       const first = sh.rows.length;
       codes.forEach((code, i) => {
-        const z = i % 2 === 1, e = subj(code).entries;
-        const mode = groupMode(R, code, ctx.groupBy && ctx.groupBy(code)), area = subj(code).area, by = new Map();
-        for (const x of e) { const g = groupOf(x.st, area, mode); if (!by.has(g.key)) by.set(g.key, Object.assign({ list: [] }, g)); by.get(g.key).list.push(x); }
-        const parts = [...by.values()].sort((a, b) => a.key.localeCompare(b.key));
+        const z = i % 2 === 1;
+        const parts = splitSubject(R, code, ctx.groupBy && ctx.groupBy(code));
         const r0 = sh.rows.length;
         parts.forEach((g, j) => {
           const x = subjRow(code, g.list), fac = facultyFor(facRaw(code), g.letter);
@@ -317,7 +329,7 @@
     {
       const bip = codes.filter(c => /business\s*immersion|\bBIP\b/i.test(subjName(c)));
       const sh = sheet('BIP Top Students', 'Business Immersion Programme (BIP) – top students', [7, 17, 28, 8, 9, 9, 9, 9, 9]);
-      if (!bip.length) sh.note('Left blank: no subject named “Business Immersion” was found because subject names are missing. Add them in Subjects setup, or upload the office workbook with its “Subject Wise” sheet.');
+      if (!bip.length) sh.note('Left blank: no subject named “Business Immersion” was found because subject names are missing. Add them in Subject names & rules, or upload the office workbook with its “Subject Wise” sheet.');
       for (const code of bip) {
         const X = subj(code), e = X.entries.filter(x => x.m.total != null).sort((a, b) => b.m.total - a.m.total || (b.m.see || 0) - (a.m.see || 0));
         const tot = e.map(x => x.m.total);
@@ -411,8 +423,10 @@
       const notes = [];
       for (const [k, n] of missing) notes.push(['Student details', `${PROF[k]} is missing for ${n === S.length ? 'all ' + n : n + ' of ' + S.length} students.`, 'Add a “' + { section: 'Section', seat: 'Seat Type', gender: 'Gender', ug: 'UG Equivalent Course Type' }[k] + '” column to the Excel (one row per student) and upload again.']);
       const noFac = codes.filter(c => !facRaw(c)), noName = codes.filter(c => !subjName(c));
-      if (noFac.length) notes.push(['Faculty', `No faculty name for ${noFac.length} subject(s): ${noFac.join(', ')}.`, 'Add them in Subjects setup (per section as “A: Dr X; B: Dr Y”).']);
-      if (noName.length) notes.push(['Subject names', `No subject name for ${noName.length} code(s): ${noName.join(', ')}.`, 'Add them in Subjects setup.']);
+      if (noFac.length) notes.push(['Faculty', `No faculty name for ${noFac.length} subject(s): ${noFac.join(', ')}.`, 'Add them in Subject names & rules → Faculty by section.']);
+      const part = codes.flatMap(c => { const raw = facRaw(c); return raw ? splitSubject(R, c, ctx.groupBy && ctx.groupBy(c)).filter(g => g.letter && !facultyFor(raw, g.letter)).map(g => `${c} ${g.label}`) : []; });
+      if (part.length) notes.push(['Faculty', `No faculty name for ${part.length} section(s): ${part.join(', ')}.`, 'Add them in Subject names & rules → Faculty by section.']);
+      if (noName.length) notes.push(['Subject names', `No subject name for ${noName.length} code(s): ${noName.join(', ')}.`, 'Add them in Subject names & rules.']);
       const probs = R.issues.filter(i => i.kind !== 'profile');
       if (probs.length) notes.push(['Data check', `${probs.length} note(s) from the data check (${probs.filter(i => i.type === 'error').length} problem(s)).`, 'Open Data check in the app and download the error report for every cell in red / green.']);
       if (R.issues.some(i => i.type === 'fix')) notes.push(['Corrections', '“Apply corrections” was chosen at upload: wrong totals were replaced with CIA + SEE.', 'The error report shows each old and new value.']);
@@ -426,6 +440,6 @@
     return out;
   }
 
-  root.RAWorkbook = { sheets, facultyFor, groupMode, groupOf };
+  root.RAWorkbook = { sheets, facultyFor, parseFaculty, facultyText, splitSubject, groupMode, groupOf };
   if (typeof module !== 'undefined') module.exports = root.RAWorkbook;
 })(typeof window !== 'undefined' ? window : globalThis);

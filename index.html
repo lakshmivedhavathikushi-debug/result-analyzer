@@ -375,6 +375,16 @@ html:not([data-theme=light]) .imp div:not(.mid) i{background:linear-gradient(180
 @media (max-width:1280px){.ov{grid-template-columns:1fr}.c-r{grid-template-rows:auto}}
 @media (max-width:1040px){.c-top,.c-stat,.c-r{grid-column:1/-1}.c-cls{grid-column:span 7}.c-imp{grid-column:span 5}}
 
+/* faculty by section */
+.flist{display:flex;flex-direction:column}
+.frow{display:grid;grid-template-columns:230px minmax(0,1fr) auto;gap:12px 20px;align-items:start;padding:16px 0;border-top:1px solid var(--border)}
+.fsub{display:flex;flex-direction:column;gap:4px;min-width:0}.fsub b{font-weight:600;line-height:1.3}.fsub span{font-size:12px}.fsub select.inl{margin-top:4px;font-size:12px;max-width:100%}
+.fboxes{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:10px}
+.fsec{display:flex;flex-direction:column;gap:5px;font-size:12.5px}.fsec span{display:flex;justify-content:space-between;gap:8px}.fsec b{font-weight:600}.fsec i{font-style:normal;color:var(--text-3)}
+.fsec input{width:100%;border:1px solid var(--border-strong);border-radius:12px;padding:9px 11px;background:var(--surface-solid)}.fsec.none input{border-style:dashed;background:var(--surface-2)}
+.fact{display:flex;flex-direction:column;gap:7px;padding-top:20px}.fnote{grid-column:2/-1;font-size:12px;color:var(--warn-ink)}
+@media screen and (max-width:980px){.frow{grid-template-columns:minmax(0,1fr)}.fact{flex-direction:row;padding-top:0}.fnote{grid-column:1}}
+
 /* movement: plays when a page opens, never while filtering */
 @keyframes rise{from{opacity:0;transform:translateY(16px)}to{opacity:1;transform:none}}
 @keyframes growx{from{transform:scaleX(0)}}@keyframes growy{from{transform:scaleY(0)}}
@@ -404,6 +414,7 @@ main.enter .ticks i.f{animation:rise .3s backwards;animation-delay:calc(.3s + va
   .modal{padding:14px 8px}.modal .box{padding:18px 14px;border-radius:20px}
   .paper{padding:22px 14px}.paper table.rt{display:block;overflow-x:auto}.paper .sigs{grid-template-columns:1fr 1fr;gap:44px 18px}
   .chip{padding:7px 12px}
+  #toast{bottom:88px;width:max-content;max-width:calc(100vw - 28px)}
   main{padding:14px 14px 110px}header.top{margin:10px 10px 0;flex-wrap:wrap;border-radius:24px;position:static}html[data-nav=open] main{padding-left:14px}html[data-nav=open] header.top{margin-left:10px}
   header.top .pick{flex:1 1 100%;max-width:none}
   nav.side,nav.side:hover,nav.side:has(:focus-visible),html[data-nav=open] nav.side{left:10px;right:10px;top:auto;bottom:10px;width:auto;height:66px;flex-direction:row;overflow:auto hidden;padding:7px;align-items:center}
@@ -1488,17 +1499,24 @@ ${sheets.map((s, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Co
   const avg = a => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : null);
   const colL = i => { let s = ''; i++; while (i) { const m = (i - 1) % 26; s = String.fromCharCode(65 + m) + s; i = Math.floor((i - 1) / 26); } return s; };
 
-  // faculty text may name a teacher per section: "A: Dr X; B: Dr Y" (otherwise one name for all sections)
-  function facultyFor(raw, sec) {
-    if (!raw) return '';
-    const map = {}, plain = [];
-    for (const p of String(raw).split(/[;\n|]+/).map(x => x.trim()).filter(Boolean)) {
-      const m = p.match(/^(?:sec(?:tion)?\s*)?([A-Z])\s*[:–-]\s*(.+)$/i);
-      if (m) map[m[1].toUpperCase()] = m[2].trim(); else plain.push(p);
+  /* Faculty are stored as text: one name for everybody ("Dr X") or a name per section ("A: Dr X; B: Dr Y", also "A, B: Dr X").
+   * parseFaculty -> { all: 'Dr X', by: { A: 'Dr X' } }; facultyText turns it back into text. */
+  function parseFaculty(raw) {
+    const by = {}, plain = [];
+    for (const p of String(raw || '').split(/[;\n|]+/).map(x => x.trim()).filter(Boolean)) {
+      const m = p.match(/^(?:sec(?:tion)?s?\.?\s*)?([A-Z](?:\s*[,&+/]\s*[A-Z])*)\s*[:–-]\s*(.+)$/i);
+      if (m) for (const k of m[1].toUpperCase().match(/[A-Z]/g)) by[k] = by[k] && by[k] !== m[2].trim() ? by[k] + ' & ' + m[2].trim() : m[2].trim(); else plain.push(p);
     }
-    if (sec && map[sec]) return map[sec];
-    if (plain.length) return plain.join('; ');
-    return sec ? '' : Object.entries(map).map(([k, v]) => `${k}: ${v}`).join('; ');
+    return { all: plain.join(' & '), by };
+  }
+  const facultyText = f => [f.all, ...Object.keys(f.by).sort().filter(k => f.by[k]).map(k => `${k}: ${f.by[k]}`)].filter(Boolean).join('; ');
+  function facultyFor(raw, sec) {
+    const f = parseFaculty(raw);
+    if (sec && f.by[sec]) return f.by[sec];
+    if (f.all) return f.all;
+    if (sec) return '';
+    const names = [...new Set(Object.values(f.by))];
+    return names.length === 1 ? names[0] : facultyText(f);
   }
 
   /* Which students sit together for a subject:
@@ -1515,6 +1533,13 @@ ${sheets.map((s, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Co
     if (mode === 'batch') { const b = st.batches && st.batches[area], a = AREA_SHORT[area] || area;
       return b ? { key: 'b' + b, label: b === 'All' ? `${a} (one batch)` : `${a} ${b}`, letter: b === 'All' ? '' : b } : { key: 'zz', label: 'Not in a batch list', letter: '' }; }
     return st.section ? { key: 's' + st.section, label: 'Section ' + st.section, letter: st.section } : { key: 'zz', label: '', letter: '' };
+  }
+
+  // one subject split into its sections / batches: [{ key, label, letter, list }]
+  function splitSubject(R, code, setting) {
+    const S = R.subjects[code], mode = groupMode(R, code, setting), by = new Map();
+    for (const x of S.entries) { const g = groupOf(x.st, S.area, mode); if (!by.has(g.key)) by.set(g.key, Object.assign({ list: [] }, g)); by.get(g.key).list.push(x); }
+    return [...by.values()].sort((a, b) => a.key.localeCompare(b.key));
   }
 
   function sheets(ctx) {
@@ -1748,15 +1773,13 @@ ${sheets.map((s, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Co
     // ---------- 6. Faculty Wise ----------
     {
       const sh = sheet('Faculty Wise', 'Faculty-wise result – each subject by section or specialisation batch', [5, 11, 36, 30, 18, 9, 7, 6, 6, 8, 8, 9, 9],
-        { warn: true, info: `Core subjects use the class section, electives the specialisation batch (change per subject in Subjects setup). Faculty per section / batch: “A: Dr X; B: Dr Y”. NSSR = CIA below ${rules.ciaMinPct}%` });
+        { warn: true, info: `Core subjects use the class section, electives the specialisation batch. Faculty come from Subject names & rules, Faculty by section. NSSR = CIA below ${rules.ciaMinPct}%` });
       const hr = sh.head(['Sl.No', 'Subject Code', 'Subject Name', 'Faculty Name', 'Section / Batch', 'Students', 'NSSR', 'AB', 'MP', 'Failed', 'Passed', 'Pass %', 'Avg Total']);
       sh.heights[hr] = 30;
       const first = sh.rows.length;
       codes.forEach((code, i) => {
-        const z = i % 2 === 1, e = subj(code).entries;
-        const mode = groupMode(R, code, ctx.groupBy && ctx.groupBy(code)), area = subj(code).area, by = new Map();
-        for (const x of e) { const g = groupOf(x.st, area, mode); if (!by.has(g.key)) by.set(g.key, Object.assign({ list: [] }, g)); by.get(g.key).list.push(x); }
-        const parts = [...by.values()].sort((a, b) => a.key.localeCompare(b.key));
+        const z = i % 2 === 1;
+        const parts = splitSubject(R, code, ctx.groupBy && ctx.groupBy(code));
         const r0 = sh.rows.length;
         parts.forEach((g, j) => {
           const x = subjRow(code, g.list), fac = facultyFor(facRaw(code), g.letter);
@@ -1776,7 +1799,7 @@ ${sheets.map((s, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Co
     {
       const bip = codes.filter(c => /business\s*immersion|\bBIP\b/i.test(subjName(c)));
       const sh = sheet('BIP Top Students', 'Business Immersion Programme (BIP) – top students', [7, 17, 28, 8, 9, 9, 9, 9, 9]);
-      if (!bip.length) sh.note('Left blank: no subject named “Business Immersion” was found because subject names are missing. Add them in Subjects setup, or upload the office workbook with its “Subject Wise” sheet.');
+      if (!bip.length) sh.note('Left blank: no subject named “Business Immersion” was found because subject names are missing. Add them in Subject names & rules, or upload the office workbook with its “Subject Wise” sheet.');
       for (const code of bip) {
         const X = subj(code), e = X.entries.filter(x => x.m.total != null).sort((a, b) => b.m.total - a.m.total || (b.m.see || 0) - (a.m.see || 0));
         const tot = e.map(x => x.m.total);
@@ -1870,8 +1893,10 @@ ${sheets.map((s, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Co
       const notes = [];
       for (const [k, n] of missing) notes.push(['Student details', `${PROF[k]} is missing for ${n === S.length ? 'all ' + n : n + ' of ' + S.length} students.`, 'Add a “' + { section: 'Section', seat: 'Seat Type', gender: 'Gender', ug: 'UG Equivalent Course Type' }[k] + '” column to the Excel (one row per student) and upload again.']);
       const noFac = codes.filter(c => !facRaw(c)), noName = codes.filter(c => !subjName(c));
-      if (noFac.length) notes.push(['Faculty', `No faculty name for ${noFac.length} subject(s): ${noFac.join(', ')}.`, 'Add them in Subjects setup (per section as “A: Dr X; B: Dr Y”).']);
-      if (noName.length) notes.push(['Subject names', `No subject name for ${noName.length} code(s): ${noName.join(', ')}.`, 'Add them in Subjects setup.']);
+      if (noFac.length) notes.push(['Faculty', `No faculty name for ${noFac.length} subject(s): ${noFac.join(', ')}.`, 'Add them in Subject names & rules → Faculty by section.']);
+      const part = codes.flatMap(c => { const raw = facRaw(c); return raw ? splitSubject(R, c, ctx.groupBy && ctx.groupBy(c)).filter(g => g.letter && !facultyFor(raw, g.letter)).map(g => `${c} ${g.label}`) : []; });
+      if (part.length) notes.push(['Faculty', `No faculty name for ${part.length} section(s): ${part.join(', ')}.`, 'Add them in Subject names & rules → Faculty by section.']);
+      if (noName.length) notes.push(['Subject names', `No subject name for ${noName.length} code(s): ${noName.join(', ')}.`, 'Add them in Subject names & rules.']);
       const probs = R.issues.filter(i => i.kind !== 'profile');
       if (probs.length) notes.push(['Data check', `${probs.length} note(s) from the data check (${probs.filter(i => i.type === 'error').length} problem(s)).`, 'Open Data check in the app and download the error report for every cell in red / green.']);
       if (R.issues.some(i => i.type === 'fix')) notes.push(['Corrections', '“Apply corrections” was chosen at upload: wrong totals were replaced with CIA + SEE.', 'The error report shows each old and new value.']);
@@ -1885,7 +1910,7 @@ ${sheets.map((s, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Co
     return out;
   }
 
-  root.RAWorkbook = { sheets, facultyFor, groupMode, groupOf };
+  root.RAWorkbook = { sheets, facultyFor, parseFaculty, facultyText, splitSubject, groupMode, groupOf };
   if (typeof module !== 'undefined') module.exports = root.RAWorkbook;
 })(typeof window !== 'undefined' ? window : globalThis);
 
@@ -2572,7 +2597,7 @@ ${sheets.map((s, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Co
       <p class="sub" style="margin-top:4px">Drop one or more Excel or PDF files that list students with Section, Seat Type, Gender or UG course (for example the office master sheet). Each row is matched to a student by Register No, or by name when there is no Register No. Only blank details are filled – nothing already there is changed, and you see everything before it is saved.</p>
       <div style="display:flex;gap:8px;flex-wrap:wrap;margin:8px 0">${miss.map(([k, n]) => n ? `<span class="pill warn">${DET[k]}: ${n} of ${S.length} missing</span>` : `<span class="pill good">${DET[k]}: complete ✓</span>`).join('')}
         ${Object.keys(areasNow).length ? Object.entries(areasNow).map(([a, m]) => `<span class="pill blue">${esc(a)}: ${Object.entries(m).sort().map(([b, n]) => (b === 'All' ? 'one batch' : b) + ' ' + n).join(', ')}</span>`).join('') : '<span class="pill neutral">Specialisation batches: not uploaded</span>'}</div>
-      <p class="muted" style="margin:0 0 6px">For specialisation batches, upload the specialisation list: each sheet named like “Fin (A)”, “Mkg (B)”, “HR” or “All BA” becomes a batch. Core subjects keep the class section; electives use the batch (see Subjects setup → Section used).</p>
+      <p class="muted" style="margin:0 0 6px">For specialisation batches, upload the specialisation list: each sheet named like “Fin (A)”, “Mkg (B)”, “HR” or “All BA” becomes a batch. Core subjects keep the class section; electives use the batch (see Subject names & rules → Faculty by section).</p>
       <input type="file" id="fileDet" multiple accept=".xlsx,.xls,.csv,.pdf" hidden>
       ${canEdit() && !fill ? '<div class="drop" id="dropDet" style="padding:18px"><div class="big" style="font-size:15px">Drop Excel / PDF files here, or click to choose</div></div>' : ''}`;
     if (fill) {
@@ -2958,7 +2983,7 @@ ${sheets.map((s, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Co
     if (f.tab === 'learners') {
       const lc = (k, label, color, desc) => `<div class="lcard ${f.lv === k ? 'on' : ''}" data-seg="insights|lv|${k}"><div class="muted">${label}</div><div class="n">${L[k].length}</div>
         <div class="muted" style="font-size:12px">${(L[k].length / n * 100).toFixed(1)}% · ${desc}</div><div class="bar"><div style="width:${L[k].length / n * 100}%;background:${color}"></div></div></div>`;
-      h += `<div class="note">NAAC 2.2.1 asks how the institution identifies <b>slow and advanced learners</b>. Here a student is an <b>advanced learner</b> at ≥ ${rules.advPct}% of total marks with every subject passed, and a <b>slow learner</b> below ${rules.slowPct}% or with any failed subject. Change the thresholds in <a href="#" data-view="master">Subject names & rules</a>.</div>
+      h += `<div class="note">NAAC 2.2.1 asks how the institution identifies <b>slow and advanced learners</b>. Here a student is an <b>advanced learner</b> at ≥ ${rules.advPct}% of total marks with every subject passed, and a <b>slow learner</b> below ${rules.slowPct}% or with any failed subject. Change the thresholds in <a href="#" data-go="master|tab|rules">Subject names & rules</a>.</div>
         <div class="lcards">${lc('advanced', 'Advanced learners', '#0f8a6c', `≥ ${rules.advPct}% marks`)}${lc('average', 'Average learners', '#8fd0c0', `${rules.slowPct}–${rules.advPct}%`)}${lc('slow', 'Slow learners', '#e0585a', `< ${rules.slowPct}% or failed`)}</div>
         <div class="card">${table('learners', [
           { key: 'sno', label: 'S.No', num: 1 }, { key: 'usn', label: 'USN' }, { key: 'name', label: 'Name' }, { key: 'group', label: 'Group' },
@@ -3160,6 +3185,7 @@ ${sheets.map((s, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Co
         <div><span>Avg total</span><b>${fmt(S.avgTotal, 1)}</b></div><div><span>Highest / lowest</span><b>${fmt(S.max)} / ${fmt(S.min)}</b></div></div>
         <div class="grid g2"><div><h3>Students by total marks</h3>${vbars(A.BANDS.slice().reverse().map(b => ({ label: b, v: S.bands[b], tip: `${b}: ${S.bands[b]} students` })))}</div>
         <div><h3>Result breakdown</h3>${hbars(Object.entries(S.byStatus).map(([k, v]) => ({ label: A.REASON[k], v, text: `${v} (${(v / S.appeared * 100).toFixed(1)}%)` })))}</div></div>
+        <h3 style="margin-top:18px">By section and faculty</h3>${teachingTable('subjectTeach', teachingRows().filter(t => t.code === S.code), true)}
         <div class="filters" style="margin-top:14px">${sel('subjects', 'st', 'Show', [['pass', 'Passed'], ['fail', 'Failed']])}</div>
         ${table('subjectStudents', [
           { key: 'usn', label: 'USN', get: r => r.s.usn }, { key: 'name', label: 'Name', get: r => r.s.name }, { key: 'group', label: 'Group', get: r => r.s.group },
@@ -3230,7 +3256,13 @@ ${sheets.map((s, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Co
     const inData = R ? Object.keys(R.subjects) : [];
     const list = [...new Set(inData.concat(Object.keys(master)))].sort((a, b) => (inData.includes(b) - inData.includes(a)) || a.localeCompare(b));
     const areas = Object.values(A.AREAS).concat(['Other']); const dis = canEdit() ? '' : 'disabled';
-    return `<h2>Subject names & rules</h2>
+    const tab = U('master', { tab: 'faculty' }).tab || 'faculty', shown = list.filter(c => ui.masterOnly === false || !R || inData.includes(c));
+    const bar = `<div class="filters">${canEdit() ? '<button class="btn small" id="btnImpMaster">Import names & faculty from Excel/CSV</button>' : ''}<button class="btn small" id="btnExpMaster">Export subject & faculty list</button>
+      <label><input type="checkbox" id="onlyData" ${ui.masterOnly !== false ? 'checked' : ''}> Only subjects in the loaded results</label>
+      <input type="file" id="fileMaster" accept=".xlsx,.xls,.csv" hidden></div>`;
+    const head = `<h2>Subject names & rules</h2><div class="seg noprint" style="margin:8px 0 16px">${[['faculty', 'Faculty by section'], ['names', 'Subject names'], ['rules', 'Pass rules']].map(([k, l]) => `<button class="${tab === k ? 'on' : ''}" data-seg="master|tab|${k}">${l}</button>`).join('')}</div>`;
+    if (tab === 'faculty') return head + facultyCard(shown, dis, bar);
+    if (tab === 'rules') return `${head}
     <div class="card"><h3>Pass rules</h3><p class="sub">From the handbook: at least 40% in CIA to be eligible for SEE, and at least 40% in SEE to pass. Grade point = total ÷ 10, rounded up to the next 0.5.</p>
       <div class="filters">
       <label>CIA max <input type="number" ${dis} class="inl n" data-rule="ciaMax" value="${rules.ciaMax}"></label>
@@ -3248,45 +3280,107 @@ ${sheets.map((s, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Co
       <label>Level 2 from <input type="number" ${dis} class="inl n" data-rule="attL2" value="${rules.attL2}"></label>
       <label>Level 3 from <input type="number" ${dis} class="inl n" data-rule="attL3" value="${rules.attL3}"></label>
       <label>CIA weight % <input type="number" ${dis} class="inl n" data-rule="attCiaW" value="${rules.attCiaW}"></label>
-      <label>Target level <input type="number" step="0.1" ${dis} class="inl n" data-rule="attGoal" value="${rules.attGoal}"></label></div></div>
-    <div class="card"><h3>Subjects</h3><p class="sub">Names and rules are kept in this tab only.${canEdit() ? '' : ' Only Admin and Exam cell users can change them.'} Codes from the 2026-28 handbook are pre-filled; this result sheet uses the older 23MBA codes, so type their names once (or import an Excel/CSV with columns <b>Code</b>, <b>Name</b> and, optionally, <b>Faculty</b>).</p>
-      <div class="filters">${canEdit() ? '<button class="btn small" id="btnImpMaster">Import names from Excel/CSV</button>' : ''}<button class="btn small" id="btnExpMaster">Export subject list</button>
-      <label><input type="checkbox" id="onlyData" ${ui.masterOnly !== false ? 'checked' : ''}> Only subjects in the loaded results</label>
-      <input type="file" id="fileMaster" accept=".xlsx,.xls,.csv" hidden></div>
-      <div class="tablewrap"><table><thead><tr><th>Code</th><th>Subject name</th><th>Faculty</th><th>Area</th><th title="Which students sit together for this subject in Faculty Wise">Section used</th><th class="num">CIA max</th><th class="num">SEE max</th><th class="num">Students</th></tr></thead><tbody>
-      ${list.filter(c => ui.masterOnly === false || !R || inData.includes(c)).map(c => { const m = master[c] || {}; const S = R && R.subjects[c];
+      <label>Target level <input type="number" step="0.1" ${dis} class="inl n" data-rule="attGoal" value="${rules.attGoal}"></label></div></div>`;
+    return `${head}
+    <div class="card"><h3>Subjects</h3><p class="sub">Names and rules are kept in this tab only.${canEdit() ? '' : ' Only Admin and Exam cell users can change them.'} Codes from the 2026-28 handbook are pre-filled; this result sheet uses the older 23MBA codes, so type their names once (or import an Excel/CSV with columns <b>Code</b>, <b>Name</b>, <b>Section</b> and <b>Faculty</b>; a subject can have one row per section).</p>
+      ${bar}
+      <div class="tablewrap"><table><thead><tr><th>Code</th><th>Subject name</th><th>Area</th><th class="num">CIA max</th><th class="num">SEE max</th><th class="num">Students</th></tr></thead><tbody>
+      ${shown.map(c => { const m = master[c] || {}; const S = R && R.subjects[c];
         return `<tr><td>${esc(c)}</td><td><input ${dis} class="inl" data-m="${esc(c)}|name" value="${esc(m.name || '')}" placeholder="Subject name"></td>
-        <td><input ${dis} class="inl" style="min-width:170px" data-m="${esc(c)}|faculty" value="${esc(m.faculty || '')}" placeholder="Faculty name, or A: Dr X; B: Dr Y" title="One name for all sections, or a name per section like  A: Dr X; B: Dr Y"></td>
         <td><select ${dis} class="inl" data-m="${esc(c)}|area">${areas.map(a => `<option ${((m.area || A.areaOf(c)) === a) ? 'selected' : ''}>${esc(a)}</option>`).join('')}</select></td>
-        <td><select ${dis} class="inl" data-m="${esc(c)}|groupBy" title="Auto: core subjects use the class section, electives the specialisation batch">${[['', `Auto (${R && R.subjects[c] ? { class: 'class section', batch: 'specialisation batch', all: 'all together' }[RAWorkbook.groupMode(R, c)] : 'class section'})`], ['class', 'Class section'], ['batch', 'Specialisation batch'], ['all', 'All together']].map(([v, l]) => `<option value="${v}" ${(m.groupBy || '') === v ? 'selected' : ''}>${l}</option>`).join('')}</select></td>
         <td class="num"><input ${dis} type="number" class="inl n" data-m="${esc(c)}|ciaMax" value="${m.ciaMax || ''}" placeholder="${rules.ciaMax}"></td>
         <td class="num"><input ${dis} type="number" class="inl n" data-m="${esc(c)}|seeMax" value="${m.seeMax || ''}" placeholder="${rules.seeMax}"></td>
         <td class="num">${S ? S.appeared : '<span class="muted">–</span>'}</td></tr>`; }).join('')}
       </tbody></table></div></div>`;
   };
+
+  // ---------- faculty by section (setup) ----------
+  const W = window.RAWorkbook;
+  const groupByOf = c => (master[c] || {}).groupBy;
+  const cleanName = v => String(v || '').replace(/[;|\n]+/g, ', ').replace(/\s+/g, ' ').trim();
+  const splitNames = v => String(v || '').split(/\s+&\s+|\s*\/\s*/).map(x => x.trim()).filter(Boolean);
+  const facNames = () => [...new Set(Object.values(master).flatMap(m => { const f = W.parseFaculty(m && m.faculty); return [f.all, ...Object.values(f.by)].flatMap(splitNames); }))].sort((a, b) => a.localeCompare(b));
+  // the sections (or batches) a subject is taught in: from the results, plus any typed or added by hand
+  function facSections(c) {
+    const f = W.parseFaculty((master[c] || {}).faculty), S = R && R.subjects[c], mode = S ? W.groupMode(R, c, groupByOf(c)) : groupByOf(c) || 'class';
+    const parts = S ? W.splitSubject(R, c, groupByOf(c)) : [], n = {}; let unknown = 0;
+    for (const g of parts) if (g.letter) n[g.letter] = g.list.length; else if (g.key === 'zz') unknown += g.list.length;
+    const oneBatch = mode === 'all' || (mode === 'batch' && parts.length && parts.every(g => !g.letter && g.key !== 'zz'));
+    let letters = [...new Set([...Object.keys(n), ...Object.keys(f.by), ...((ui.facExtra || {})[c] || [])])];
+    // sections not known for this subject: offer the batch's sections, or A, B and C, and keep them next to whatever is filled in
+    if (!Object.keys(n).length && !oneBatch) { const known = R ? [...new Set(R.students.map(s => s.section).filter(Boolean))] : []; letters = [...new Set(letters.concat(known.length ? known : ['A', 'B', 'C']))]; }
+    const need = Object.keys(n).length ? Object.keys(n) : Object.keys(f.by);
+    letters.sort();
+    const pick = (ui.facMode || {})[c];
+    const one = oneBatch || (pick ? pick === 'one' : !!f.all && !Object.keys(f.by).length);
+    const uniq = [...new Set(Object.values(f.by))], single = f.all || (uniq.length === 1 ? uniq[0] : '');
+    return { f, mode, n, unknown, letters, one, oneBatch, single, missing: one ? !single : !need.length && !f.all || need.some(l => !(f.by[l] || f.all)) };
+  }
+  function facRow(c, dis) {
+    const x = facSections(c), m = master[c] || {}, word = x.mode === 'batch' ? 'Batch' : 'Section';
+    const box = (l, val, cap) => `<label class="fsec${val ? '' : ' none'}"><span><b>${esc(l)}</b>${cap ? `<i>${esc(cap)}</i>` : ''}</span><input ${dis} list="facList" maxlength="80" autocomplete="off" data-fac="${esc(c)}|${l.length > 1 && l.startsWith(word) ? l.slice(-1) : ''}" value="${esc(val)}" placeholder="Faculty name"></label>`;
+    const total = R && R.subjects[c] ? R.subjects[c].appeared + ' students' : '';
+    return `<div class="frow" data-frow="${esc(c)}"><div class="fsub"><b>${esc(subjName(c) || c)}</b><span class="muted">${subjName(c) ? esc(c) : 'Name not entered yet'}${total ? ' · ' + total : ''}</span>
+        <select ${dis} class="inl" data-m="${esc(c)}|groupBy" aria-label="How ${esc(c)} is divided" title="Auto: core subjects use the class section, electives the specialisation batch">${[['', `Auto: ${{ class: 'class sections', batch: 'specialisation batches', all: 'all together' }[R && R.subjects[c] ? W.groupMode(R, c) : 'class']}`], ['class', 'Class sections'], ['batch', 'Specialisation batches'], ['all', 'All together']].map(([v, l]) => `<option value="${v}" ${(m.groupBy || '') === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
+      <div class="fboxes">${x.one ? box('Everyone', x.single, total) : x.letters.map(l => box(`${word} ${l}`, x.f.by[l] || x.f.all, x.n[l] != null ? x.n[l] + ' students' : '')).join('')}</div>
+      <div class="fact noprint">${dis ? '' : `${x.oneBatch ? '' : `<button class="btn small" data-facmode="${esc(c)}|${x.one ? 'sec' : 'one'}">${x.one ? 'Different per section' : 'Same for all'}</button>`}${x.one ? '' : `<button class="btn small" data-facadd="${esc(c)}">+ ${word}</button>`}`}</div>
+      ${x.unknown && !x.one ? `<div class="fnote">${x.unknown} student${x.unknown === 1 ? ' has' : 's have'} no ${word.toLowerCase()} in the results yet.</div>` : ''}</div>`;
+  }
+  function facCount(codesShown) { const done = codesShown.filter(c => !facSections(c).missing).length; return `${done} of ${codesShown.length} subjects complete`; }
+  function facultyCard(codesShown, dis, bar) {
+    const f = U('facs', { show: 'all' }), rows = f.show === 'miss' ? codesShown.filter(c => facSections(c).missing) : codesShown;
+    const noSec = R && R.students.filter(s => !s.section).length;
+    return `<div class="card" id="facCard"><div class="cardh"><div><h3>Faculty by section</h3></div><div class="seg noprint">${[['all', 'All subjects'], ['miss', 'Not filled']].map(([k, l]) => `<button class="${(f.show || 'all') === k ? 'on' : ''}" data-seg="facs|show|${k}">${l}</button>`).join('')}</div></div>
+      <p class="sub">Type who teaches each section. Names you have already used appear as suggestions, so each person is always spelled the same way. If two people share one section, type both with “&amp;” between them. Every box saves when you leave it. <b id="facCount">${facCount(codesShown)}</b></p>
+      ${bar}
+      ${noSec ? `<div class="warnline" style="margin-bottom:14px">${noSec === R.students.length ? 'These results do not say which section each student is in' : `${noSec} of ${R.students.length} students have no section`}. You can enter faculty now, but results can be split between them only after the sections are added: <a href="#" data-view="check">Data check → Fill missing student details</a>.</div>` : ''}
+      <datalist id="facList">${facNames().map(n => `<option value="${esc(n)}">`).join('')}</datalist>
+      <div class="flist">${rows.map(c => facRow(c, dis)).join('') || `<p class="muted">${codesShown.length ? 'Every subject has its faculty filled in.' : 'No subjects yet. Upload a result sheet first.'}</p>`}</div></div>`;
+  }
+  function setFaculty(c, letter, value) {
+    const x = facSections(c), v = cleanName(value).replace(/^[A-Z]\s*:\s*/, '').slice(0, 80), next = { all: '', by: {} };
+    if (!letter) next.all = v;   // one name for everybody replaces the section names
+    else { for (const l of x.letters) { const cur = x.f.by[l] || x.f.all; if (cur) next.by[l] = cur; } if (v) next.by[letter] = v; else delete next.by[letter]; }
+    const text = W.facultyText(next);
+    if (text.length > 400) { toast('These names are too long to save together (400 letters for one subject). Please shorten them.', 'bad'); return null; }
+    master[c] = master[c] || {};
+    if (text) master[c].faculty = text; else delete master[c].faculty;
+    return saveSubjects({ [c]: master[c] });
+  }
+
   V.masterAfter = function () {
     if ($('#btnImpMaster')) $('#btnImpMaster').onclick = () => $('#fileMaster').click();
+    if (!$('#fileMaster')) return;   // Pass rules tab
     $('#fileMaster').onchange = async e => {
       const f = e.target.files[0]; if (!f) return;
       const wb = XLSX.read(await f.arrayBuffer(), { type: 'array' });
       let n = 0; const changed = {};
       for (const sn of wb.SheetNames) {
         const rows = XLSX.utils.sheet_to_json(wb.Sheets[sn], { header: 1, defval: '' });
-        let fi = -1;
+        const IS = { fac: /^(faculty|teacher|instructor|course\s*teacher|faculty\s*name)$/i, sec: /^(sec(tion)?\.?|batch|section\s*\/\s*batch)$/i, code: /^\d{2}[A-Z]{2,5}\d{3}[A-Z]?$/i };
+        let fi = -1, si = -1, ni = -1, cur = null; const teach = {};
         for (const row of rows) {
-          const cells = row.map(v => String(v).trim());
-          const hf = cells.findIndex(v => /^(faculty|teacher|instructor|course\s*teacher|faculty\s*name)$/i.test(v)); if (hf >= 0) { fi = hf; continue; }
-          const ci = cells.findIndex(v => /^\d{2}[A-Z]{2,5}\d{3}[A-Z]?$/i.test(v));
-          if (ci < 0) continue;
-          const name = cells.slice(ci + 1).find(v => v && /[A-Za-z]{3,}/.test(v) && !/^\d/.test(v));
-          if (name) { const c = cells[ci].toUpperCase(); master[c] = Object.assign(master[c] || {}, { name }, fi >= 0 && cells[fi] ? { faculty: cells[fi] } : {}); changed[c] = master[c]; n++; }
+          const cells = row.map(v => String(v).trim().replace(/\s+/g, ' '));
+          const hf = cells.findIndex(v => IS.fac.test(v)); if (hf >= 0) { fi = hf; si = cells.findIndex(v => IS.sec.test(v)); ni = cells.findIndex(v => /^(subject\s*)?name$|^subject$|^subject\s*title$/i.test(v)); cur = null; continue; }
+          const ci = cells.findIndex(v => IS.code.test(v));
+          if (ci >= 0) {
+            cur = cells[ci].toUpperCase();
+            const name = ni >= 0 ? cells[ni] : cells.find((v, i) => i > ci && i !== fi && i !== si && /[A-Za-z]{3,}/.test(v) && !/^\d/.test(v));
+            if (name) { master[cur] = Object.assign(master[cur] || {}, { name }); changed[cur] = master[cur]; }
+          } else if (!cells.some(Boolean)) { cur = null; continue; }
+          const fac = cur && fi >= 0 ? cells[fi] : '';   // a row without a code belongs to the subject above (merged cells)
+          if (fac) { const sec = si >= 0 ? ((cells[si] || '').match(/(?:^|\s)([A-Z])$/i) || [])[1] : ''; (teach[cur] = teach[cur] || []).push(sec ? `${sec.toUpperCase()}: ${cleanName(fac)}` : fac); }
         }
+        for (const c in teach) { const text = W.facultyText(W.parseFaculty(teach[c].join('; '))); if (text.length > 400) { toast(`${c}: the faculty names are too long and were not imported`, 'bad'); continue; } master[c] = Object.assign(master[c] || {}, { faculty: text }); changed[c] = master[c]; }
       }
-      saveSubjects(changed).then(() => toast(`Imported ${n} subject names`)); reanalyze(); render();
+      n = Object.keys(changed).length;
+      if (!n) { toast('No subject codes were found in that file.', 'bad'); return; }
+      saveSubjects(changed).then(() => toast(`Imported ${n} subject(s)`)); reanalyze(); render();
     };
     $('#btnExpMaster').onclick = () => {
       const codesAll = [...new Set((R ? Object.keys(R.subjects) : []).concat(Object.keys(master)))].sort();
-      const ws = XLSX.utils.json_to_sheet(codesAll.map(c => ({ Code: c, Name: (master[c] || {}).name || '', Area: (master[c] || {}).area || A.areaOf(c), Faculty: (master[c] || {}).faculty || '', 'CIA max': (master[c] || {}).ciaMax || '', 'SEE max': (master[c] || {}).seeMax || '' })));
+      const ws = XLSX.utils.json_to_sheet(codesAll.flatMap(c => { const m = master[c] || {}, x = facSections(c), base = { Code: c, Name: m.name || '', Area: m.area || A.areaOf(c) }, max = { 'CIA max': m.ciaMax || '', 'SEE max': m.seeMax || '' };
+        return x.one ? [Object.assign(base, { Section: '', Faculty: x.single }, max)] : x.letters.map(l => Object.assign({}, base, { Section: l, Faculty: x.f.by[l] || x.f.all }, max)); }));
       const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'Subjects'); XLSX.writeFile(wb, 'Subject list.xlsx');
     };
     $('#onlyData').onchange = e => { ui.masterOnly = e.target.checked; render(); };
@@ -3361,32 +3455,50 @@ ${sheets.map((s, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Co
 
   // ---------- faculty ----------
   const facultyOf = code => (master[code] && master[code].faculty) || '';
-  function facultyRows() {
-    const AT = A.attainment(R), by = {};
+  // every subject split by section / batch, with who taught it and that section's own result
+  function teachingRows() {
+    const out = [];
     for (const S of Object.values(R.subjects)) {
-      const fac = facultyOf(S.code) || 'Not assigned', X = I.subjects[S.code];
-      const g = by[fac] = by[fac] || { fac, codes: [], entries: 0, passed: 0, sum: 0, n: 0, pi: 0, att: [], low: 0 };
-      g.codes.push(S.code); g.entries += S.appeared; g.passed += S.passed;
-      for (const e of S.entries) if (e.m.total != null) { g.sum += e.m.total / ((e.m.ciaMax + e.m.seeMax) || 100) * 100; g.n++; }
-      g.pi += X.pi * S.appeared; if (AT[S.code].direct != null) g.att.push(AT[S.code].direct); if (X.health === 'Low') g.low++;
+      const raw = facultyOf(S.code), f = W.parseFaculty(raw);
+      for (const g of W.splitSubject(R, S.code, groupByOf(S.code))) {
+        const whole = W.facultyFor(raw, ''), named = g.letter ? W.facultyFor(raw, g.letter) : f.all || (new Set(Object.values(f.by)).size === 1 ? whole : '');
+        const fac = named || (raw && !g.letter ? 'Section not known' : 'Not assigned'), e = g.list, tot = e.map(x => x.m.total).filter(v => v != null);
+        const passed = e.filter(x => x.m.pass).length, at = A.attainment({ rules: R.rules, subjects: { x: { code: S.code, entries: e } } })[S.code];
+        out.push({ S, code: S.code, fac, names: named ? splitNames(named) : [fac], label: g.label || (g.key === 'zz' ? 'Section not given' : ''), n: e.length, passed, failed: e.length - passed, passPct: +(passed / e.length * 100).toFixed(2),
+          avg: tot.length ? +(tot.reduce((a, b) => a + b, 0) / tot.length).toFixed(1) : null, max: tot.length ? Math.max(...tot) : null, att: at.direct, e,
+          diff: tot.length && S.avgTotal != null ? +(tot.reduce((a, b) => a + b, 0) / tot.length - S.avgTotal).toFixed(1) : null });
+      }
     }
-    return Object.values(by).map(g => ({ fac: g.fac, codes: g.codes, subjects: g.codes.length, entries: g.entries, passPct: +(g.passed / g.entries * 100).toFixed(2),
-      avg: g.n ? +(g.sum / g.n).toFixed(1) : null, pi: +(g.pi / g.entries).toFixed(1), att: g.att.length ? +(g.att.reduce((a, b) => a + b, 0) / g.att.length).toFixed(2) : null, low: g.low }));
+    return out;
   }
+  const NOBODY = new Set(['Not assigned', 'Section not known']);
+  function facultyRows(T) {
+    const by = {};
+    for (const t of T) for (const fac of t.names) {
+      const g = by[fac.toLowerCase()] = by[fac.toLowerCase()] || { fac, codes: new Set(), classes: {}, entries: 0, passed: 0, sum: 0, n: 0, pi: 0, att: [], low: new Set() };
+      g.codes.add(t.code); (g.classes[t.code] = g.classes[t.code] || []).push(t.label); g.entries += t.n; g.passed += t.passed;
+      for (const x of t.e) { if (x.m.total != null) { g.sum += x.m.total / ((x.m.ciaMax + x.m.seeMax) || 100) * 100; g.n++; } g.pi += x.m.pass ? (x.m.gp || 0) * 10 : 0; }
+      if (t.att != null) g.att.push(t.att); if (I.subjects[t.code].health === 'Low') g.low.add(t.code);
+    }
+    return Object.values(by).map(g => ({ fac: g.fac, codes: [...g.codes], teaches: Object.entries(g.classes).map(([c, l]) => { const k = l.filter(Boolean).map(x => x.replace(/^Section /, '')); return c + (k.length ? ` (${k.join(', ')})` : ''); }).join(' · '), subjects: g.codes.size, entries: g.entries, passPct: +(g.passed / g.entries * 100).toFixed(2),
+      avg: g.n ? +(g.sum / g.n).toFixed(1) : null, pi: +(g.pi / g.entries).toFixed(1), att: g.att.length ? +(g.att.reduce((a, b) => a + b, 0) / g.att.length).toFixed(2) : null, low: g.low.size }));
+  }
+  const teachingTable = (id, T, noSubject) => table(id, (noSubject ? [] : [{ key: 'code', label: 'Code' }, { key: 'name', label: 'Subject', get: t => subjName(t.code) }]).concat([
+    { key: 'label', label: 'Section / batch', get: t => t.label || 'All' }, { key: 'fac', label: 'Faculty', html: t => NOBODY.has(t.fac) ? `<span class="muted">${t.fac}</span>` : esc(t.fac) },
+    { key: 'n', label: 'Students', num: 1 }, { key: 'passed', label: 'Passed', num: 1 }, { key: 'failed', label: 'Failed', num: 1, html: t => t.failed ? `<span class="cellbad">${t.failed}</span>` : '0' }, { key: 'passPct', label: 'Pass %', num: 1, dec: 1 },
+    { key: 'avg', label: 'Average', num: 1, dec: 1 }, { key: 'diff', label: 'vs subject', num: 1, html: t => t.diff == null ? '–' : `${t.diff > 0 ? '+' : ''}${t.diff.toFixed(1)}` }, { key: 'max', label: 'Highest', num: 1 }, { key: 'att', label: 'Attainment', num: 1, dec: 2 }]),
+    T, { noun: 'rows', sheet: 'Section-wise result', sort: noSubject ? 'label' : 'code', dir: 1, onRow: noSubject ? null : t => go('subjects', { sel: t.code }) });
   V.faculty = function () {
-    const rows = facultyRows(), AT = A.attainment(R), named = rows.filter(r => r.fac !== 'Not assigned');
-    let h = `<h2>Faculty report</h2><p class="sub">Results of the subjects each faculty member taught, for course review and the faculty's academic performance record. Assign faculty to subjects in <a href="#" data-view="master">Subject names & rules</a>.</p>`;
-    if (!named.length) h += `<div class="warnline" style="margin-bottom:14px">No faculty names are entered yet, so every subject is listed under "Not assigned". Add them once in Subject names & rules (or import an Excel/CSV with columns Code, Name, Faculty).</div>`;
+    const T = teachingRows(), rows = facultyRows(T), named = rows.filter(r => !NOBODY.has(r.fac)), lost = T.filter(t => t.fac === 'Section not known').length;
+    let h = `<h2>Faculty report</h2><p class="sub">Each faculty member's own sections only, for course review and the academic performance record. Enter who teaches what in <a href="#" data-view="master">Subject names & rules</a>.</p>`;
+    if (lost) h += `<div class="warnline" style="margin-bottom:14px">${lost} subject group(s) have faculty entered per section, but their students have no section in the results, so they are listed as “Section not known”. Add the sections in <a href="#" data-view="check">Data check</a>.</div>`;
+    if (!named.length && !lost) h += `<div class="warnline" style="margin-bottom:14px">No faculty names are entered yet, so every subject is listed under "Not assigned". Add them once in Subject names & rules (or import an Excel/CSV with columns Code, Name, Faculty).</div>`;
     if (named.length) h += `<div class="card"><h3>Pass % by faculty</h3>${caps(named.sort((a, b) => b.passPct - a.passPct).slice(0, 12).map(r => ({ label: r.fac, v: r.passPct, text: r.passPct.toFixed(0) + '%', tip: `${r.fac}: ${r.passPct}% pass in ${r.subjects} subject(s)` })), true)}</div>`;
-    h += `<div class="card">${table('faculty', [{ key: 'fac', label: 'Faculty' }, { key: 'subjects', label: 'Subjects', num: 1 }, { key: 'codes', label: 'Codes', wrap: true, get: r => r.codes.join(', ') },
+    h += `<div class="card">${table('faculty', [{ key: 'fac', label: 'Faculty' }, { key: 'subjects', label: 'Subjects', num: 1 }, { key: 'teaches', label: 'Subjects and sections', wrap: true, html: r => NOBODY.has(r.fac) ? '<span class="muted">Listed under “Section by section” below</span>' : esc(r.teaches) },
         { key: 'entries', label: 'Students', num: 1 }, { key: 'passPct', label: 'Pass %', num: 1, dec: 2 }, { key: 'avg', label: 'Avg % marks', num: 1, dec: 1 },
         { key: 'pi', label: 'Perf. index', num: 1, dec: 1 }, { key: 'att', label: 'Attainment (0–3)', num: 1, dec: 2 }, { key: 'low', label: 'Low-health subjects', num: 1 }],
         rows, { noun: 'faculty', sheet: 'Faculty report', sort: 'passPct', dir: -1 })}</div>
-      <div class="card"><h3>Subject by subject</h3>${table('facSub', [{ key: 'fac', label: 'Faculty', get: S => facultyOf(S.code) || 'Not assigned' }, { key: 'code', label: 'Code' }, { key: 'name', label: 'Subject', get: S => subjName(S.code) },
-        { key: 'appeared', label: 'Students', num: 1 }, { key: 'passPct', label: 'Pass %', num: 1, dec: 1 }, { key: 'avg', label: 'Average', num: 1, dec: 1, get: S => I.subjects[S.code].stats.mean },
-        { key: 'max', label: 'Highest', num: 1 }, { key: 'att', label: 'Attainment', num: 1, dec: 2, get: S => AT[S.code].direct },
-        { key: 'h', label: 'Health', get: S => I.subjects[S.code].health, html: S => healthTag(I.subjects[S.code].health) }],
-        Object.values(R.subjects), { noun: 'subjects', sheet: 'Faculty - subjects', sort: 'fac', dir: 1, onRow: S => go('subjects', { sel: S.code }) })}</div>`;
+      <div class="card"><h3>Section by section</h3><p class="sub">“vs subject” compares the section's average with the average of everyone who took the subject.</p>${teachingTable('facSub', T)}</div>`;
     return h;
   };
 
@@ -3410,22 +3522,24 @@ ${sheets.map((s, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Co
       P.subjects.length ? `${P.byCount.reduce((a, b) => a + b, 0)} students will re-appear in ${P.subjects.length} paper(s), needing at least ${P.days} exam day(s).` : '',
     ].filter(Boolean);
     const T = (head, rows, numFrom) => `<table class="rt"><thead><tr>${head.map((x, i) => `<th class="${i >= numFrom ? 'num' : ''}">${x}</th>`).join('')}</tr></thead><tbody>${rows.map(rw => `<tr>${rw.map((x, i) => `<td class="${i >= numFrom ? 'num' : ''}">${esc(x)}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
+    let h4 = 0; const no = () => ++h4, teach = teachingRows().sort((a, b) => a.code.localeCompare(b.code));
     return `<div class="cardh noprint"><div><h2>Official result analysis report</h2><p class="sub" style="margin:0">Ready to print or save as PDF, with signature blocks. Type remarks in the box before printing (remarks are not saved).</p></div>
       <button class="btn primary" data-print>Print / Save as PDF</button></div>
     <div class="paper">
       <div class="ph"><div class="inst">${esc(M.institution || 'Institution')}</div><div class="rt-title">Result Analysis Report</div>
         <div class="rt-meta">${esc([M.program, M.semester && 'Semester ' + M.semester, M.examType, M.examYear].filter(Boolean).join(' · '))}${r.batch ? ' · Batch ' + esc(r.batch) : ''}</div>
         <div class="rt-meta">Generated on ${new Date().toLocaleDateString('en-IN', { day: '2-digit', month: 'long', year: 'numeric' })}</div></div>
-      <h4>1. Summary</h4>${T(['Appeared', 'Passed', 'Failed', 'Pass %', 'Absent (entries)', 'Not eligible (entries)', 'Average SGPA', 'Highest SGPA'],
+      <h4>${no()}. Summary</h4>${T(['Appeared', 'Passed', 'Failed', 'Pass %', 'Absent (entries)', 'Not eligible (entries)', 'Average SGPA', 'Highest SGPA'],
         [[n, pass, n - pass, (pass / n * 100).toFixed(2), cnt('AB'), cnt('NSAR'), fmt(I.sgpaStats.mean, 2), fmt(I.sgpaStats.max, 2)]], 0)}
-      <h4>2. Class / division</h4>${T(['Class', 'Students', '%'], order.filter(k => I.classes[k]).map(k => [k, I.classes[k], (I.classes[k] / n * 100).toFixed(2)]), 1)}
-      <h4>3. Subject-wise result</h4>${T(['#', 'Code', 'Subject', 'Faculty', 'Appeared', 'Passed', 'Failed', 'Pass %', 'Highest', 'Average', 'Attainment'],
-        subs.map((x, i) => [i + 1, x.code, subjName(x.code) || '–', facultyOf(x.code) || '–', x.appeared, x.passed, x.appeared - x.passed, x.passPct.toFixed(2), fmt(x.max), fmt(I.subjects[x.code].stats.mean, 1), fmt(AT[x.code].direct, 2)]), 4)}
-      <h4>4. Toppers</h4>${T(['Rank', 'USN', 'Name', 'SGPA', '% marks'], top.map((s, i) => [i + 1, s.usn, s.name, fmt(s.sgpa, 2), fmt(s.pct, 2)]), 3)}
-      <h4>5. Failures and learner levels</h4>${T(['Failed 1 subject', 'Failed 2 subjects', 'Failed 3 or more', 'Advanced learners', 'Average learners', 'Slow learners'],
+      <h4>${no()}. Class / division</h4>${T(['Class', 'Students', '%'], order.filter(k => I.classes[k]).map(k => [k, I.classes[k], (I.classes[k] / n * 100).toFixed(2)]), 1)}
+      <h4>${no()}. Subject-wise result</h4>${T(['#', 'Code', 'Subject', 'Faculty', 'Appeared', 'Passed', 'Failed', 'Pass %', 'Highest', 'Average', 'Attainment'],
+        subs.map((x, i) => [i + 1, x.code, subjName(x.code) || '–', W.facultyFor(facultyOf(x.code), '') || '–', x.appeared, x.passed, x.appeared - x.passed, x.passPct.toFixed(2), fmt(x.max), fmt(I.subjects[x.code].stats.mean, 1), fmt(AT[x.code].direct, 2)]), 4)}
+      ${teach.some(t => !NOBODY.has(t.fac)) ? `<h4>${no()}. Section and faculty-wise result</h4>${T(['Code', 'Subject', 'Section / batch', 'Faculty', 'Students', 'Passed', 'Failed', 'Pass %', 'Average'], teach.map(t => [t.code, subjName(t.code) || '–', t.label || 'All', t.fac, t.n, t.passed, t.failed, t.passPct.toFixed(2), fmt(t.avg, 1)]), 4)}` : ''}
+      <h4>${no()}. Toppers</h4>${T(['Rank', 'USN', 'Name', 'SGPA', '% marks'], top.map((s, i) => [i + 1, s.usn, s.name, fmt(s.sgpa, 2), fmt(s.pct, 2)]), 3)}
+      <h4>${no()}. Failures and learner levels</h4>${T(['Failed 1 subject', 'Failed 2 subjects', 'Failed 3 or more', 'Advanced learners', 'Average learners', 'Slow learners'],
         [P.byCount.concat([I.learners.advanced.length, I.learners.average.length, I.learners.slow.length])], 0)}
-      <h4>6. Observations</h4><ul class="obs">${obs.map(o => `<li>${esc(o)}</li>`).join('')}</ul>
-      <h4>7. Remarks / action taken</h4><div class="remarks" contenteditable="true" spellcheck="true" aria-label="Remarks"></div>
+      <h4>${no()}. Observations</h4><ul class="obs">${obs.map(o => `<li>${esc(o)}</li>`).join('')}</ul>
+      <h4>${no()}. Remarks / action taken</h4><div class="remarks" contenteditable="true" spellcheck="true" aria-label="Remarks"></div>
       <div class="sigs">${['Prepared by', 'Exam Coordinator', 'HOD / Dean', 'Controller of Examinations', 'Director / Principal'].map(x => `<div><span></span>${x}</div>`).join('')}</div>
     </div>`;
   };
@@ -3434,11 +3548,11 @@ ${sheets.map((s, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Co
   function attainmentTab() {
     const AT = A.attainment(R), rows = Object.values(R.subjects).map(S => Object.assign({ S }, AT[S.code])), met = rows.filter(x => x.met).length;
     const lvTag = v => v == null ? '–' : `<span class="pill ${v >= 2.5 ? 'good' : v >= rules.attGoal ? 'blue' : v >= 1 ? 'warn' : 'bad'}">${(+v).toFixed(2).replace(/\.00$/, '')}</span>`;
-    return `<div class="note">Course-level <b>direct attainment</b>, as used for NAAC 2.6.2 / NBA outcome reports. For CIA and SEE separately: the share of students scoring at least <b>${rules.attTarget}%</b> gives a level: ≥ ${rules.attL3}% of students → 3, ≥ ${rules.attL2}% → 2, ≥ ${rules.attL1}% → 1, below → 0. Direct attainment = CIA level × ${rules.attCiaW}% + SEE level × ${100 - rules.attCiaW}%. The target is level ${rules.attGoal}. Absent or not-eligible students count as not reaching the target in SEE. All of these settings are in <a href="#" data-view="master">Subject names & rules</a>. This is attainment for the whole course; it does not split marks by individual course outcome.</div>
+    return `<div class="note">Course-level <b>direct attainment</b>, as used for NAAC 2.6.2 / NBA outcome reports. For CIA and SEE separately: the share of students scoring at least <b>${rules.attTarget}%</b> gives a level: ≥ ${rules.attL3}% of students → 3, ≥ ${rules.attL2}% → 2, ≥ ${rules.attL1}% → 1, below → 0. Direct attainment = CIA level × ${rules.attCiaW}% + SEE level × ${100 - rules.attCiaW}%. The target is level ${rules.attGoal}. Absent or not-eligible students count as not reaching the target in SEE. All of these settings are in <a href="#" data-go="master|tab|rules">Subject names & rules</a>. This is attainment for the whole course; it does not split marks by individual course outcome.</div>
       <div class="tiles">${tile('Subjects meeting target', `${met} / ${rows.length}`, `target level ${rules.attGoal}`)}${tile('Average attainment', fmt(rows.reduce((a, x) => a + (x.direct || 0), 0) / rows.length, 2), 'out of 3')}
         ${tile('Below target', rows.length - met, 'need an action plan')}</div>
       <div class="card"><h3>Attainment level by subject</h3>${caps(rows.slice().sort((a, b) => a.direct - b.direct).map(x => ({ label: x.S.code.replace(/^\d{2}[A-Z]+/, ''), v: Math.max(x.direct || 0, 0.15), text: fmt(x.direct, 1), cls: x.met ? undefined : 'cbad', tip: `${subjLabel(x.S.code)}: ${fmt(x.direct, 2)} (CIA level ${x.ciaLv}, SEE level ${x.seeLv})` })))}</div>
-      <div class="card">${table('attain', [{ key: 'code', label: 'Code', get: x => x.S.code }, { key: 'name', label: 'Subject', get: x => subjName(x.S.code) }, { key: 'fac', label: 'Faculty', get: x => facultyOf(x.S.code) },
+      <div class="card">${table('attain', [{ key: 'code', label: 'Code', get: x => x.S.code }, { key: 'name', label: 'Subject', get: x => subjName(x.S.code) }, { key: 'fac', label: 'Faculty', get: x => W.facultyFor(facultyOf(x.S.code), '') },
         { key: 'n', label: 'Students', num: 1 }, { key: 'ciaPct', label: `CIA: % ≥ ${rules.attTarget}%`, num: 1, dec: 1 }, { key: 'ciaLv', label: 'CIA level', num: 1 },
         { key: 'seePct', label: `SEE: % ≥ ${rules.attTarget}%`, num: 1, dec: 1 }, { key: 'seeLv', label: 'SEE level', num: 1 },
         { key: 'direct', label: 'Direct attainment', num: 1, dec: 2, html: x => lvTag(x.direct) }, { key: 'met', label: 'Target met', get: x => x.met ? 'Yes' : 'No', html: x => x.met ? '<span class="pill good">✓ Yes</span>' : '<span class="pill bad">✕ No</span>' }],
@@ -3548,7 +3662,7 @@ ${sheets.map((s, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Co
         merged.students.forEach((s, i) => { s.origSno = s.sno; s.sno = i + 1; });
       }
       const nAdd = Object.keys(subjAdded).length;
-      if (nAdd) { await saveSubjects(subjAdded); merged.files[merged.files.length - 1].layout += `; also read subject names / faculty for ${nAdd} subjects from the summary sheets (saved in Subjects setup)`; }
+      if (nAdd) { await saveSubjects(subjAdded); merged.files[merged.files.length - 1].layout += `; also read subject names / faculty for ${nAdd} subjects from the summary sheets (saved in Subject names & rules)`; }
       say(`Done: ${merged.students.length} students`, 1);
       pending = merged; view = 'upload'; render();
     } catch (e) {
@@ -3681,12 +3795,25 @@ ${sheets.map((s, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Co
   }
 
   // ---------- events ----------
+  function redrawFac(c, focus) {
+    const row = document.querySelector(`[data-frow="${c}"]`); if (!row) return;
+    row.outerHTML = facRow(c, canEdit() ? '' : 'disabled');
+    const el = document.querySelector(focus ? `[data-fac="${c}|${focus}"]` : `[data-frow="${c}"] [data-fac]`); if (el) el.focus();
+  }
   document.addEventListener('click', e => {
     if (e.target.closest('[data-print]')) { window.print(); return; }
     if (e.target.closest('[data-dlwb]')) { exportAll(); return; }
     if (e.target.closest('[data-pin]')) {
       const open = document.documentElement.dataset.nav !== 'open';
       document.documentElement.dataset.nav = open ? 'open' : ''; localStorage.setItem('ra.nav', open ? 'open' : ''); renderNav(); return;
+    }
+    const fm = e.target.closest('[data-facmode]');
+    if (fm) { const [c, k] = fm.dataset.facmode.split('|'); (ui.facMode = ui.facMode || {})[c] = k; redrawFac(c); return; }
+    const fa = e.target.closest('[data-facadd]');
+    if (fa) {
+      const c = fa.dataset.facadd, have = facSections(c).letters, next = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('').find(l => !have.includes(l));
+      if (next) { ui.facExtra = ui.facExtra || {}; ui.facExtra[c] = have.concat(next); redrawFac(c, next); }
+      return;
     }
     const stu = e.target.closest('[data-stu]');
     if (stu) { const st = R && R.students.find(x => x.usn === stu.dataset.stu); if (st) openStudent(st); return; }
@@ -3727,12 +3854,21 @@ ${sheets.map((s, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Co
   document.addEventListener('change', e => {
     const t = e.target;
     if (t.dataset.f && t.tagName === 'SELECT') { const [v, k] = t.dataset.f.split('|'); ui[v][k] = t.value; render(); }
+    else if (t.dataset.fac) {
+      if (!canEdit()) return;
+      const [c, l] = t.dataset.fac.split('|'); t.value = cleanName(t.value);
+      const p = setFaculty(c, l, t.value); if (!p) return;
+      t.closest('.fsec').classList.toggle('none', !t.value);
+      $('#facList').innerHTML = facNames().map(n => `<option value="${esc(n)}">`).join('');
+      $('#facCount').textContent = facCount([...new Set((R ? Object.keys(R.subjects) : []).concat(ui.masterOnly === false || !R ? Object.keys(master) : []))]);
+      p.then(() => toast(`Saved ${c}${l ? ' · ' + l : ''}`));
+    }
     else if (t.dataset.m) {
       if (!canEdit()) return;
       const [c, k] = t.dataset.m.split('|'); master[c] = master[c] || {};
       const val = k === 'ciaMax' || k === 'seeMax' ? (t.value ? +t.value : undefined) : t.value.trim();
       if (val === undefined || val === '') delete master[c][k]; else master[c][k] = val;
-      saveSubjects({ [c]: master[c] }).then(() => toast('Saved ' + c)); reanalyze(); renderNav();
+      saveSubjects({ [c]: master[c] }).then(() => toast('Saved ' + c)); reanalyze(); renderNav(); if (k === 'groupBy') redrawFac(c);
     }
     else if (t.dataset.rule) {
       if (!canEdit()) return;
